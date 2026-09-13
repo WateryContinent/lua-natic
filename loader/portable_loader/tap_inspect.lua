@@ -44,6 +44,11 @@ function M.install()
         if not valid() then M.dismiss(); return end
         hover(card)
         if card.children.h_popup then
+            -- Moveable:drag calls every child's drag method, even during a
+            -- stationary hold and even when states.drag.can is false. UIBox's
+            -- drag path calls move without dt. A pinned tooltip follows its
+            -- parent through normal alignment; it must never enter that path.
+            card.children.h_popup.drag = function() end
             passive(card.children.h_popup)
             passive(card.children.h_popup.UIRoot)
         else
@@ -81,12 +86,17 @@ function M.install()
     local drag = Card.drag
     Card.drag = function(self, ...)
         if pinned then
-            local start, point = G.CONTROLLER.cursor_down.T, G.CURSOR and G.CURSOR.T
-            if start and point then
+            local controller = G.CONTROLLER
+            local input = controller.lua_natic_touch_gesture
+            local threshold = G.MIN_CLICK_DIST or 0.1
+            local moving = input and input.target == self
+                and (input.dragged or (input.distance or 0) >= threshold)
+            local start, point = controller.cursor_down.T, G.CURSOR and G.CURSOR.T
+            if not moving and start and point then
                 local dx, dy = point.x - start.x, point.y - start.y
-                local threshold = G.MIN_CLICK_DIST or 0.1
-                if dx * dx + dy * dy >= threshold * threshold then M.dismiss() end
+                moving = dx * dx + dy * dy >= threshold * threshold
             end
+            if moving then M.dismiss() end
         end
         return drag(self, ...)
     end
