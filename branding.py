@@ -39,15 +39,15 @@ function run(args) {
     var source = $.NSImage.alloc.initWithContentsOfFile(args[0]);
     if (!source) throw new Error('Could not open the app icon');
     var image = $.NSImage.alloc.initWithSize($.NSMakeSize(1024, 1024));
-    image.lockFocus();
+    image.lockFocus;
     $.NSGraphicsContext.currentContext.imageInterpolation = $.NSImageInterpolationHigh;
-    $.NSColor.clearColor.set();
+    $.NSColor.clearColor.set;
     $.NSRectFill($.NSMakeRect(0, 0, 1024, 1024));
     var bounds = $.NSMakeRect(100, 100, 824, 824);
-    $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(bounds, 184, 184).addClip();
+    $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(bounds, 184, 184).addClip;
     source.drawInRectFromRectOperationFraction(bounds, $.NSZeroRect,
         $.NSCompositingOperationSourceOver, 1);
-    image.unlockFocus();
+    image.unlockFocus;
     var bitmap = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation);
     var data = bitmap.representationUsingTypeProperties($.NSPNGFileType, $({}));
     if (!data.writeToFileAtomically(args[1], true)) throw new Error('Could not write the Mac icon');
@@ -55,7 +55,7 @@ function run(args) {
 '''
     master = destination / 'icon-macos.png'
     subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', script,
-                    str(source), str(master)], check=True)
+                    str(source), str(master)], check=True, capture_output=True, text=True)
     with tempfile.TemporaryDirectory(prefix='lua-natic-icon-') as temporary:
         iconset = Path(temporary) / 'Lua-natic.iconset'
         iconset.mkdir()
@@ -77,7 +77,16 @@ def install_artwork(root, game, choice, target=None):
     for extension in ('png', 'ico', 'icns'):
         shutil.copyfile(source / 'icons' / choice / f'icon.{extension}', destination / f'icon.{extension}')
     if target in ('macos', 'ios'):
-        create_macos_icon(source / 'icons' / choice / 'icon.png', destination)
+        try:
+            create_macos_icon(source / 'icons' / choice / 'icon.png', destination)
+        except (OSError, subprocess.CalledProcessError) as error:
+            # Rounding is cosmetic. Restore both icon paths if conversion fails.
+            shutil.copyfile(source / 'icons' / choice / 'icon.icns', destination / 'icon.icns')
+            (destination / 'icon-macos.png').unlink(missing_ok=True)
+            print('  Could not round the Mac icon; continuing with the original icon.')
+            detail = getattr(error, 'stderr', None)
+            if detail:
+                print('  ' + detail.strip().splitlines()[-1])
     shutil.copyfile(root / 'loader/portable_loader/branding.lua', game / 'portable_loader/branding.lua')
     shutil.copyfile(root / 'loader/portable_loader/settings.lua', game / 'portable_loader/settings.lua')
     shutil.copyfile(root / 'loader/portable_loader/music.lua', game / 'portable_loader/music.lua')
