@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -13,36 +14,32 @@ import zipfile
 from branding import ICONS, choose_icon, install_artwork, set_windows_icon
 
 
-NAMES = {'folder': 'Lua-natic.love', 'macos': 'Lua-natic.app', 'windows': 'Lua-natic'}
+NAMES = {'folder': 'Lua-natic.love', 'macos': 'Lua-natic.app', 'windows': 'Lua-natic', 'ios': 'Lua-natic-iOS'}
+OUTPUT_FOLDERS = {'folder': 'game', 'macos': 'macos', 'windows': 'windows', 'ios': 'xcode'}
 
 
-def path_value(value):
+def path_value(value, relative_to=None):
     text = str(value).strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
         text = text[1:-1]
     if not text:
         raise ValueError('Please enter a path.')
-    return Path(os.path.expandvars(os.path.expanduser(text))).absolute()
+    path = Path(os.path.expandvars(os.path.expanduser(text)))
+    if not path.is_absolute() and relative_to is not None:
+        path = relative_to / path
+    return path.absolute()
 
 
 def destination(args, root):
-    if args.destination:
-        return path_value(args.destination) / NAMES[args.target]
-    if args.output:
-        output = path_value(args.output)
-        if output.is_dir() and output.suffix.lower() not in ('.app', '.love'):
-            print(f'Using this folder as the destination: {output}')
-            return output / NAMES[args.target]
-        if args.target == 'macos':
-            return output.parent / NAMES['macos']
-        return output
-    return root / 'dist' / NAMES[args.target]
+    if args.output or args.destination:
+        print('Output location is fixed to the platform folder under dist beside the installer.')
+    return root / 'dist' / OUTPUT_FOLDERS[args.target] / NAMES[args.target]
 
 
-def check_output(output, source, mods, root, target):
+def check_output(output, source, mods, root, target, replace_existing=False):
     output = output.resolve()
-    if output.exists() or output.is_symlink():
-        raise ValueError(f'Already exists: {output}\nChoose another name; existing files will not be replaced.')
+    if not replace_existing and (output.exists() or output.is_symlink()):
+        raise ValueError(f'Already exists: {output}\nRun the installer interactively to confirm clearing this platform folder.')
     if target == 'macos' and output.name != NAMES['macos']:
         raise ValueError('The Mac application is always named Lua-natic.app. Choose its destination folder instead.')
     for input_path in (source, mods):
@@ -71,9 +68,128 @@ def archive_game(game, archive):
                 packed.write(item, item.relative_to(game).as_posix())
 
 
-def package_game(game, temporary, target, root):
+def require_ios_tools(root):
+    if sys.platform != 'darwin':
+        raise ValueError('Preparing an iOS Xcode workspace requires macOS.')
+    missing = [name for name in ('node', 'cmake') if not shutil.which(name)]
+    if missing:
+        raise ValueError('iOS setup needs ' + ', '.join(missing) + ' installed and available in PATH. Install these and Xcode, then rerun setup.')
+    if not (root / 'runtimes/lua-natic-apple-source.zip').is_file():
+        raise ValueError('Missing runtimes/lua-natic-apple-source.zip. Download the complete Lua-natic repository.')
+
+
+def extract_apple_source(archive_path, destination):
+    destination.mkdir()
+    base = destination.resolve()
+    links = []
+    total = 0
+    with zipfile.ZipFile(archive_path) as archive:
+        for member in archive.infolist():
+            path = Path(member.filename)
+            if path.is_absolute() or '..' in path.parts or '\\' in member.filename or ':' in member.filename:
+                raise ValueError('Unsafe path in Apple source archive.')
+            if any(part.casefold() in {'os x appicon.icns', 'os x appicon.appiconset'} for part in path.parts):
+                continue
+            target = destination / path
+            if not target.resolve().is_relative_to(base):
+                raise ValueError('Apple source archive path escapes its folder.')
+            total += member.file_size
+            if total > 512 * 1024 * 1024:
+                raise ValueError('Apple source archive exceeds the 512 MiB extraction limit.')
+            mode = member.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                links.append((target, archive.read(member).decode('utf-8')))
+            elif member.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as source, target.open('wb') as output:
+                    shutil.copyfileobj(source, output)
+                if mode & 0o777:
+                    target.chmod(mode & 0o777)
+    # Create links last so no archive member can write through a symlink.
+    for target, link in links:
+        if Path(link).is_absolute() or not (target.parent / link).resolve().is_relative_to(base):
+            raise ValueError('Apple source archive contains a link outside its folder.')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(link)
+
+
+def package_ios(game, temporary, root, icon):
+    template = temporary / 'apple-source'
+    print('  Extracting bundled Apple source...')
+    extract_apple_source(root / 'runtimes/lua-natic-apple-source.zip', template)
+    result = temporary / 'ios'
+    result.mkdir()
+
+    def ignore_apple_files(directory, names):
+        ignored = {name for name in names if name.startswith('._') or name in {
+            '.git', '.DS_Store', '__MACOSX', 'xcuserdata', 'DerivedData', 'build', 'downloads',
+        } or name.endswith('.xcuserstate')}
+        relative = Path(directory).relative_to(template).as_posix()
+        # Recreate these links against the copied dependency tree, never the repo.
+        if relative == 'love/platform/xcode/ios':
+            ignored.add('libraries')
+        if relative == 'love/platform/xcode/macosx':
+            ignored.add('Frameworks')
+        return ignored
+
+    print('  Preparing the iOS source workspace...')
+    shutil.copytree(template / 'love', result / 'love', symlinks=True, ignore=ignore_apple_files)
+    # Native dependencies are fetched by setup, not bundled in the source ZIP.
+    for name in ('setup.mjs', 'setup-ios.mjs', 'setup-macos.mjs', 'build.sh'):
+        shutil.copyfile(template / name, result / name)
+    shutil.copytree(template / 'scripts', result / 'scripts', ignore=ignore_apple_files)
+    game.rename(result / 'game')
+    try:
+        subprocess.run([shutil.which('node'), str(template / 'setup.mjs'), str(result)], check=True)
+        project_path = result / 'love/platform/xcode/love.xcodeproj/project.pbxproj'
+        converted = subprocess.run(
+            ['/usr/bin/plutil', '-convert', 'xml1', '-o', '-', str(project_path)],
+            check=True, capture_output=True,
+        )
+        project = plistlib.loads(converted.stdout)
+        objects = project['objects']
+        for target in objects.values():
+            if target.get('isa') != 'PBXNativeTarget' or target.get('name') not in ('love-ios', 'love-macosx'):
+                continue
+            for config in objects[target['buildConfigurationList']]['buildConfigurations']:
+                settings = objects[config]['buildSettings']
+                settings['LOVE_GAME_DIR'] = '$(SRCROOT)/../../../game'
+                settings['PRODUCT_NAME'] = 'Lua-natic'
+                settings['INFOPLIST_KEY_CFBundleDisplayName'] = 'Lua-natic'
+                settings['INFOPLIST_KEY_CFBundleName'] = 'Lua-natic'
+                settings['INFOPLIST_KEY_LSApplicationCategoryType'] = 'public.app-category.games'
+                settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = ICONS[icon][1]
+                settings['CODE_SIGN_STYLE'] = 'Automatic'
+                for key in ('DEVELOPMENT_TEAM', 'PROVISIONING_PROFILE', 'PROVISIONING_PROFILE_SPECIFIER'):
+                    settings.pop(key, None)
+        with project_path.open('wb') as stream:
+            plistlib.dump(project, stream)
+    except subprocess.CalledProcessError as error:
+        raise ValueError('iOS workspace preparation failed. See the setup error above; no workspace was published.') from error
+    (result / 'README.md').write_text(
+        '# Lua-natic for iPhone and iPad\n\n'
+        '1. Open Lua-natic.xcworkspace in Xcode.\n'
+        '2. Choose the Lua-natic iOS scheme and your connected physical device.\n'
+        '3. Under Signing & Capabilities, choose your development team. '
+        'Change the bundle identifier if your team requires a unique one.\n'
+        '4. Press Run to build and install. No simulators.\n\n'
+        'The game in game/ and the selected app icon are already configured. '
+        'Keep this entire folder together; the workspace uses relative paths.\n\n'
+        'Xcode, Node.js and CMake are required. This setup prepares source and dependencies; '
+        'it does not compile, sign, install, or create an IPA.\n\n'
+        'Other platform builds are kept separately. Back up this folder before confirming replacement of the Xcode export.\n',
+        encoding='utf-8',
+    )
+    return result
+
+
+def package_game(game, temporary, target, root, icon='cryptid-1'):
     if target == 'folder':
         return game
+    if target == 'ios':
+        return package_ios(game, temporary, root, icon)
     archive = temporary / 'game.love'
     archive_game(game, archive)
     runtime = root / 'runtimes' / f'love-11.5-{ "macos" if target == "macos" else "win64" }.zip'
@@ -110,6 +226,10 @@ def package_game(game, temporary, target, root):
         raise ValueError('Expected one application in the Mac runtime archive.')
     app = apps[0]
     resources = app / 'Contents' / 'Resources'
+    # The selected Lua-natic icon replaces LOVE's stock macOS application icon.
+    for old_icon in resources.iterdir():
+        if old_icon.name.casefold() == 'os x appicon.icns':
+            old_icon.unlink()
     shutil.copyfile(archive, resources / 'game.love')
     shutil.copyfile(game / 'portable_loader/branding/icon.icns', resources / 'Lua-natic.icns')
     plist_path = app / 'Contents' / 'Info.plist'
@@ -126,14 +246,14 @@ def package_game(game, temporary, target, root):
 
 
 def main(api):
-    parser = argparse.ArgumentParser(description='Create a Lua-natic game folder, Mac app, or Windows app.')
+    parser = argparse.ArgumentParser(description='Create a Lua-natic game folder, desktop app, or iOS Xcode workspace.')
     parser.add_argument('--version', action='version', version=api.installer_version())
     parser.add_argument('--target', choices=NAMES, default='folder')
     parser.add_argument('--icon', choices=ICONS, default='cryptid-1', help='App icon (default: cryptid-1).')
     parser.add_argument('--game')
     location = parser.add_mutually_exclusive_group()
-    location.add_argument('--output', help='New output path; Mac app names are fixed to Lua-natic.app. An existing ordinary folder is treated as a destination.')
-    location.add_argument('--destination', help='Parent folder in which to create the output.')
+    location.add_argument('--output', help='Legacy option; output is always created under dist/ beside the installer.')
+    location.add_argument('--destination', help='Legacy option; output is always created under dist/ beside the installer.')
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--plain', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
@@ -144,8 +264,8 @@ def main(api):
     choices.add_argument('--download-mods', choices=['core', 'all'])
     choices.add_argument('--select-mods', nargs='+')
     args = parser.parse_args()
-    root = api.ROOT.resolve()
-    catalog = json.loads((root / 'mod-sources.json').read_text())
+    root = Path(api.__file__).resolve().parent
+    catalog = json.loads((root / 'cache' / 'mods' / 'mod-sources.json').read_text())
     entries = catalog['core'] + catalog['extras']
     unavailable = {entry['directory']: entry for entry in entries if entry.get('unavailable_reason')}
     for requested in args.select_mods or []:
@@ -158,17 +278,17 @@ def main(api):
         return
     interactive = args.interactive or len(sys.argv) == 1 or (args.plain and not args.game)
     if interactive and not sys.stdin.isatty():
-        parser.error('Use --game and --destination when running without a terminal.')
+        parser.error('Use --game when running without a terminal. Output is created under dist/ beside the installer.')
     if interactive:
         print(f'Lua-natic {api.installer_version()}\nYour original game will stay untouched.\n')
         if '--target' not in sys.argv:
-            print('1. Game folder (Switch, Linux, or Xcode)\n2. Windows .exe and DLLs\n3. Mac .app')
+            print('1. Game folder (Switch or Linux)\n2. Windows .exe and DLLs\n3. Mac .app\n4. iOS / Xcode workspace')
             while True:
                 answer = input('Build type [1]: ').strip() or '1'
-                if answer in ('1', '2', '3'):
-                    args.target = ('folder', 'windows', 'macos')[int(answer) - 1]
+                if answer in ('1', '2', '3', '4'):
+                    args.target = ('folder', 'windows', 'macos', 'ios')[int(answer) - 1]
                     break
-                print('Choose 1, 2, or 3.')
+                print('Choose 1, 2, 3, or 4.')
         while True:
             try:
                 if not args.game:
@@ -189,19 +309,22 @@ def main(api):
         api.require_local_steamodded(mods)
     if args.target == 'macos' and sys.platform != 'darwin':
         raise ValueError('Mac app packaging requires macOS. Windows and game-folder outputs are cross-platform.')
+    if args.target == 'ios':
+        require_ios_tools(root)
     output = destination(args, root)
-    if interactive and not (args.output or args.destination):
-        while True:
-            try:
-                parent = api.prompt_path('Destination folder', output.parent)
-                name = NAMES[args.target]
-                print(f'Output name: {name}')
-                output = check_output(path_value(parent) / name, source, mods, root, args.target)
-                break
-            except (OSError, ValueError) as error:
-                print(error)
-    else:
-        output = check_output(output, source, mods, root, args.target)
+    dist = root / 'dist'
+    if dist.is_symlink() or (dist.exists() and not dist.is_dir()):
+        raise ValueError(f'The output must be a normal folder, not a file or symlink: {dist}')
+    platform_dist = dist / OUTPUT_FOLDERS[args.target]
+    if platform_dist.is_symlink() or (platform_dist.exists() and not platform_dist.is_dir()):
+        raise ValueError(f'The platform output must be a normal folder, not a file or symlink: {platform_dist}')
+    for input_path in (source, mods):
+        if input_path is not None:
+            input_path = input_path.resolve()
+            if input_path == dist or dist in input_path.parents or input_path in dist.parents:
+                raise ValueError('Keep your input game and mods outside dist so rebuilding cannot delete them.')
+    occupied = platform_dist.exists() and next(platform_dist.iterdir(), None) is not None
+    check_output(output, source, mods, root, args.target, replace_existing=True)
     if not api.re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.identity):
         raise ValueError('Save identity must use 1-64 letters, digits, underscores, or hyphens.')
     selected = args.select_mods or ([e['directory'] for e in entries] if args.download_mods == 'all'
@@ -217,12 +340,29 @@ def main(api):
         args.icon = choose_icon(args.icon)
     print(f'\nGame:   {source.resolve()}\nOutput: {output}\nType:   {args.target}\nSaves:  {args.identity}')
     print('Mods:   ' + (str(mods) if mods else ', '.join(e['directory'] for e in entries if e['directory'] in selected)))
-    print('The output will be created at exactly the path above. Nothing existing will be replaced.')
+    print('The output will be created at exactly the path above.')
+    if occupied:
+        print(f'WARNING: All contents of {platform_dist} will be deleted only if you confirm below.')
+        print('Other platform folders and older exports directly under dist will be kept.')
     print('Icon:   ' + ICONS[args.icon][0])
+    if args.target == 'ios':
+        print('Xcode:  ' + str(output / 'Lua-natic.xcworkspace'))
+        print('Prepares Apple source and dependencies. Select your signing team in Xcode; no build or device launch is performed.')
+    for entry in entries:
+        if entry['directory'] in selected and entry.get('compatibility_warning') and not mods:
+            print('\nCompatibility warning: ' + entry['compatibility_warning'])
+            print('This installs the mod files only; its own dependency checks remain in place.')
     if args.dry_run:
         print('Preview only; no output or downloads created.')
         return
-    if interactive and input('Create it here? [y/N]: ').strip().lower() not in ('y', 'yes'):
+    if occupied:
+        if not sys.stdin.isatty():
+            raise ValueError(f'{platform_dist} is not empty. Run in a terminal to confirm deleting this platform folder.')
+        if input(f'Delete EVERYTHING in {platform_dist} and rebuild this platform? [y/N]: ').strip().lower() not in ('y', 'yes'):
+            print('Cancelled. Existing files kept.')
+            return
+        shutil.rmtree(platform_dist)
+    elif interactive and input('Create it here? [y/N]: ').strip().lower() not in ('y', 'yes'):
         print('Cancelled. No output created.')
         return
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -244,16 +384,19 @@ def main(api):
         else:
             records = api.install_downloads([e['directory'] for e in entries if e['directory'] in selected], mod_output)
         print('3/3 Installing Lua-natic and packaging...')
-        changes = api.configure(game, args.identity)
+        changes = api.configure(game, args.identity, args.target)
         install_artwork(root, game, args.icon)
         report = {'format': 1, 'loader_version': api.installer_version(), 'save_identity': args.identity,
                   'target': args.target, 'output': str(output), 'icon': args.icon, 'downloads': records,
                   'compatibility_changes': changes, 'contains_user_game_files': True}
         (game / 'lua-natic-install.json').write_text(json.dumps(report, indent=2) + '\n')
-        result = package_game(game, temporary, args.target, root)
+        result = package_game(game, temporary, args.target, root, args.icon)
         if output.exists() or output.is_symlink():
             raise ValueError(f'Output appeared during installation; refusing to replace it: {output}')
         result.rename(output)
     print(f'\nCreated: {output}')
     if args.target == 'windows':
         print(f'Launch:  {output / "Lua-natic.exe"}\nKeep the DLLs beside the executable.')
+    elif args.target == 'ios':
+        print(f'Open:    {output / "Lua-natic.xcworkspace"}')
+        print('Choose Lua-natic iOS, your signing team, and your physical iPhone/iPad in Xcode, then press Run.')

@@ -6,7 +6,50 @@ function M.install(version, runtime)
     M.installed = true
     local path = 'portable_loader/settings.cfg'
     local saved = love.filesystem.read(path)
-    local preferences = {hide_title_cards = saved and saved:match('hide_title_cards=true') ~= nil or false}
+    -- The new opt-in starts disabled, including when upgrading the old setting.
+    local preferences = {enable_menu_cards = saved and saved:match('enable_menu_cards=true') ~= nil or false}
+    local music = require('portable_loader.music')
+    local valid_music = {}
+    for _, option in ipairs(music.options) do valid_music[option.id] = true end
+    for _, area in ipairs(music.contexts) do
+        local key = 'music_' .. area.key
+        local value = ('\n' .. (saved or '') .. '\n'):match('\n' .. key .. '=([%w_]+)\n')
+        preferences[key] = valid_music[value] and value or area.default
+    end
+    local function title_card(card)
+        if not card then return false end
+        if G.title_top and card.area == G.title_top then
+            card.lua_natic_title_card = true
+        end
+        return card.lua_natic_title_card == true
+    end
+    local function quiet_title_feedback(card, message)
+        return title_card(card) and (not preferences.enable_menu_cards
+            or message == localize('k_nope_ex'))
+    end
+    -- Install after startup so mod-provided sound and feedback hooks are retained.
+    local load = love.load
+    love.load = function(...)
+        local result = load(...)
+        require('portable_loader.ui_bounds').install()
+        music.install(preferences, runtime)
+        local attention = attention_text
+        attention_text = function(args, ...)
+            if args and quiet_title_feedback(args.major, args.text) then return end
+            return attention(args, ...)
+        end
+        local status_text = card_eval_status_text
+        card_eval_status_text = function(card, kind, amount, percent, direction, extra, ...)
+            if quiet_title_feedback(card, extra and extra.message) then return end
+            return status_text(card, kind, amount, percent, direction, extra, ...)
+        end
+        local click = Card.click
+        Card.click = function(card, ...)
+            if not preferences.enable_menu_cards and title_card(card) then return end
+            return click(card, ...)
+        end
+        return result
+    end
     local hidden = setmetatable({}, {__mode = 'k'})
     local status = {text = ''}
     local platform = love.system.getOS()
@@ -14,11 +57,25 @@ function M.install(version, runtime)
 
     local function sync_card(card)
         if not card.states then return end
-        if preferences.hide_title_cards and G.title_top and card.area == G.title_top then
-            if not hidden[card] then hidden[card] = {visible = card.states.visible} end
+        if not preferences.enable_menu_cards and title_card(card) then
+            if not hidden[card] then
+                local previous = {visible = card.states.visible, no_ui = card.no_ui, interactions = {}}
+                for _, key in ipairs({'drag', 'hover', 'click', 'collide'}) do
+                    if card.states[key] then previous.interactions[key] = {can = card.states[key].can} end
+                end
+                hidden[card] = previous
+            end
             card.states.visible = false
+            card.no_ui = true
+            for key in pairs(hidden[card].interactions) do
+                if card.states[key] then card.states[key].can = false end
+            end
         elseif hidden[card] then
             card.states.visible = hidden[card].visible
+            card.no_ui = hidden[card].no_ui
+            for key, state in pairs(hidden[card].interactions) do
+                if card.states[key] then card.states[key].can = state.can end
+            end
             hidden[card] = nil
         end
     end
@@ -32,8 +89,12 @@ function M.install(version, runtime)
         sync_title()
         local ok, err = love.filesystem.createDirectory('portable_loader')
         if ok then
-            ok, err = love.filesystem.write(path,
-                'hide_title_cards=' .. tostring(preferences.hide_title_cards) .. '\n')
+            local lines = {'enable_menu_cards=' .. tostring(preferences.enable_menu_cards)}
+            for _, area in ipairs(music.contexts) do
+                local key = 'music_' .. area.key
+                lines[#lines + 1] = key .. '=' .. preferences[key]
+            end
+            ok, err = love.filesystem.write(path, table.concat(lines, '\n') .. '\n')
         end
         status.text = ok and '' or 'Could not save this setting'
         if not ok and runtime then runtime.log('Settings save failed: ' .. tostring(err)) end
@@ -42,12 +103,14 @@ function M.install(version, runtime)
     -- Apply to title-area cards only, including ones subsequently added by mods.
     local update = Card.update
     Card.update = function(self, ...)
+        title_card(self)
+        sync_card(self)
         update(self, ...)
         sync_card(self)
     end
     local draw = Card.draw
     Card.draw = function(self, ...)
-        if preferences.hide_title_cards and G.title_top and self.area == G.title_top then return end
+        if not preferences.enable_menu_cards and title_card(self) then return end
         return draw(self, ...)
     end
 
@@ -71,6 +134,60 @@ function M.install(version, runtime)
             {n = G.UIT.T, config = {text = text, scale = scale, colour = colour or G.C.WHITE, shadow = true}}
         }}
     end
+    G.FUNCS.lua_natic_music_choice = function(args)
+        local key = args.cycle_config.ref_value
+        local option = music.options[args.to_key]
+        if option and preferences[key] ~= nil then
+            preferences[key] = option.id
+            save()
+        end
+    end
+    G.FUNCS.lua_natic_music_settings = function()
+        status.text = ''
+        local labels = {}
+        for _, option in ipairs(music.options) do labels[#labels + 1] = option.label end
+        local contents = {
+            {n = G.UIT.R, config = {align = 'cm', minw = 7.4, padding = 0.08}, nodes = {
+                {n = G.UIT.T, config = {text = 'Music themes', scale = 0.5, colour = G.C.WHITE, shadow = true}}
+            }},
+            text_row('Choose the soundtrack for each part of the game.', 0.27, {1, 1, 1, 0.65}),
+            {n = G.UIT.R, config = {align = 'cm', minh = 0.12}, nodes = {}}
+        }
+        for _, area in ipairs(music.contexts) do
+            local key = 'music_' .. area.key
+            local selected = 1
+            for index, option in ipairs(music.options) do
+                if option.id == preferences[key] then selected = index end
+            end
+            contents[#contents + 1] = {n = G.UIT.R, config = {align = 'cm', padding = 0.06, minh = 0.9}, nodes = {
+                {n = G.UIT.C, config = {align = 'cl', minw = 2.1}, nodes = {
+                    {n = G.UIT.T, config = {text = area.label, scale = 0.32, colour = G.C.WHITE}}
+                }},
+                {n = G.UIT.C, config = {align = 'cm'}, nodes = {
+                    create_option_cycle({options = labels, current_option = selected,
+                        ref_table = preferences, ref_value = key, opt_callback = 'lua_natic_music_choice',
+                        w = 3.3, h = 0.6, text_scale = 0.32, no_pips = true, colour = G.C.BLUE})
+                }}
+            }}
+        end
+        contents[#contents + 1] = {n = G.UIT.R, config = {align = 'cm', minh = 0.12}, nodes = {}}
+        contents[#contents + 1] = {n = G.UIT.R, config = {align = 'cm', padding = 0.06}, nodes = {
+            {n = G.UIT.C, config = {align = 'cl', minw = 2.1}, nodes = {
+                {n = G.UIT.T, config = {text = 'Music volume', scale = 0.32, colour = G.C.WHITE}}
+            }},
+            create_slider({ref_table = G.SETTINGS.SOUND, ref_value = 'music_volume',
+                min = 0, max = 100, decimal_places = 0, w = 3.6, h = 0.45,
+                text_scale = 0.32, colour = G.C.BLUE})
+        }}
+        contents[#contents + 1] = text_row('Changes save automatically.', 0.27, {1, 1, 1, 0.65})
+        contents[#contents + 1] = {n = G.UIT.R, config = {align = 'cm'}, nodes = {
+            {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.3, colour = G.C.RED}}
+        }}
+        G.SETTINGS.paused = true
+        G.FUNCS.overlay_menu({definition = create_UIBox_generic_options({
+            back_func = 'lua_natic_settings', contents = contents
+        })})
+    end
     G.FUNCS.lua_natic_settings = function()
         status.text = ''
         G.SETTINGS.paused = true
@@ -82,13 +199,15 @@ function M.install(version, runtime)
                 }},
                 text_row('Version ' .. version .. ' - ' .. platform, 0.4),
                 {n = G.UIT.R, config = {align = 'cm', minh = 0.2}, nodes = {}},
-                create_toggle({label = 'Hide title cards', ref_table = preferences,
-                    ref_value = 'hide_title_cards', callback = save}),
+                create_toggle({label = 'Enable menu cards', ref_table = preferences,
+                    ref_value = 'enable_menu_cards', callback = save}),
+                UIBox_button({label = {'Music themes'}, button = 'lua_natic_music_settings',
+                    minw = 5, colour = G.C.BLUE}),
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.04}, nodes = {
                     {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.3, colour = G.C.RED}}
                 }},
                 {n = G.UIT.R, config = {align = 'cm', minh = 0.15}, nodes = {}},
-                text_row('Created by WateryContinent', 0.32),
+                text_row('Created by @WateryContinent', 0.32),
                 text_row('(yes i know cool text to the rescue)', 0.25, {1, 1, 1, 0.45})
             }
         })})

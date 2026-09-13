@@ -29,8 +29,12 @@ function M.select(fs)
     end
 
     local function switch(identity)
-        local ok, err = fs.setIdentity(identity, true)
+        -- LOVE 11.5 returns no Lua values on success, rather than true.
+        local ok, err = pcall(fs.setIdentity, identity, true)
         if not ok then error('Lua-natic could not select save profile ' .. identity .. ': ' .. tostring(err), 0) end
+        if fs.getIdentity() ~= identity then
+            error('Lua-natic could not activate save profile ' .. identity, 0)
+        end
     end
     local function read_state()
         local text = fs.read(state_file)

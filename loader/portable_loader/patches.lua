@@ -22,7 +22,7 @@ local function target_matches(t,name)
     return t==name
 end
 function M.new(fs,log)
-    local self=setmetatable({fs=fs,log=log or print,patches={},vars={},targets={},by_target={},report={}},M)
+    local self=setmetatable({fs=fs,log=log or print,patches={},modules={},vars={},targets={},by_target={},report={},disabled_roots={}},M)
     local function is_metadata(name)
         return name:sub(1,2)=='._' or name=='__MACOSX' or name=='.DS_Store'
     end
@@ -37,10 +37,15 @@ function M.new(fs,log)
         end
     end
     local mods=fs.getDirectoryItems('mods'); table.sort(mods,function(a,b) return a:lower()<b:lower() end)
+    local blacklist={}
+    local blocked=fs.read('portable_config/mods/lovely/blacklist.txt') or fs.read('mods/lovely/blacklist.txt') or ''
+    for name in blocked:gmatch('[^\r\n]+') do
+        if name:sub(1,1)~='#' then blacklist[name]=true end
+    end
     local files={}
     for _,name in ipairs(mods) do
         local root='mods/'..name
-        if not is_metadata(name) and fs.getInfo(root,'directory') and not fs.getInfo(root..'/.lovelyignore') and name~='lovely' then
+        if not is_metadata(name) and not blacklist[name] and fs.getInfo(root,'directory') and not fs.getInfo(root..'/.lovelyignore') and name~='lovely' then
             if fs.getInfo(root..'/lovely.toml','file') then files[#files+1]={path=root..'/lovely.toml',root=root} end
             if fs.getInfo(root..'/lovely','directory') then discover(root..'/lovely',root,files) end
         end
@@ -68,12 +73,18 @@ function M.new(fs,log)
                     end
                 end
                 self.patches[#self.patches+1]=entry
-                local target=spec.target or spec.before
-                if type(target)=='table' then for _,v in ipairs(target) do self.targets[v]=true end else self.targets[assert(target)]=true end
+                if kind=='module' then
+                    assert(type(spec.name)=='string' and type(spec.source)=='string', 'Module needs name and source: '..file.path)
+                    if spec.load_now then assert(type(spec.before)=='string', 'Immediate module needs before: '..file.path) end
+                else
+                    local target=assert(spec.target, 'Patch needs target: '..file.path)
+                    if type(target)=='table' then for _,v in ipairs(target) do self.targets[v]=true end else self.targets[target]=true end
+                end
             end
         end
     end
-    -- Lovely 0.7.1: modules, copies, then priority-ordered pattern/regex patches;
+    -- Register all modules before evaluating load_now modules or patching code.
+    -- Copies precede priority-ordered pattern/regex patches;
     -- at equal priority patterns precede regex patches, preserving discovery order.
     local stage={module=1,copy=2,pattern=3,regex=3}
     table.sort(self.patches,function(a,b)
@@ -84,6 +95,9 @@ function M.new(fs,log)
     end)
     -- Index after sorting so each file retains exactly the original patch order.
     for _,entry in ipairs(self.patches) do
+        if entry.kind=='module' then
+            self.modules[#self.modules+1]=entry
+        else
         local target=entry.spec.target or entry.spec.before
         local targets=type(target)=='table' and target or {target}
         local seen={}
@@ -94,9 +108,42 @@ function M.new(fs,log)
                 table.insert(self.by_target[name],entry)
             end
         end
+        end
     end
     self.log('Discovered '..#self.patches..' patches in '..#files..' manifests')
     return self
+end
+function M:enabled(entry)
+    return not self.disabled_roots[entry.root]
+end
+function M:exclude_mods(mods)
+    for _,mod in pairs(mods or {}) do
+        if not mod.meta_mod and not mod.lovely_only and not mod.can_load and mod.blacklist_name then
+            local root='mods/'..mod.blacklist_name
+            self.disabled_roots[root]=true
+            self.log('Skipping patches for rejected mod '..tostring(mod.id)..' ('..root..')')
+        end
+    end
+end
+function M:prepare_modules(name,register)
+    if not register then return end
+    if not self.modules_registered then
+        self.modules_registered=true
+        for _,entry in ipairs(self.modules) do
+            if self:enabled(entry) then
+                local spec=entry.spec
+                register(spec.name,entry.root..'/'..spec.source,spec.source,entry)
+            end
+        end
+    end
+    for _,entry in ipairs(self.modules) do
+        local spec=entry.spec
+        if self:enabled(entry) and spec.load_now and spec.before==name and not entry.evaluated then
+            -- Mark before require: compilation of the module re-enters apply.
+            entry.evaluated=true
+            require(spec.name)
+        end
+    end
 end
 function M:pattern(source,entry)
     local spec,patterns=entry.spec,entry.pattern
@@ -167,13 +214,14 @@ function M:regex_patch(source,entry)
 end
 function M:apply(name,source,register)
     name=name:gsub('^@','')
+    self:prepare_modules(name,register)
     if not self.targets[name] then return source end
     local clock=love and love.timer and love.timer.getTime or os.clock
     local started=clock()
     local applied=0
     for _,entry in ipairs(self.by_target[name] or {}) do
         local spec=entry.spec
-        if target_matches(spec.target or spec.before,name) then
+        if self:enabled(entry) and target_matches(spec.target or spec.before,name) then
             local count=0
             if entry.kind=='module' then
                 if register then register(spec.name,entry.root..'/'..spec.source,spec.source,entry) end; count=1

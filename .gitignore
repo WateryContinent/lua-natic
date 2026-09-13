@@ -1,12 +1,16 @@
 # Publication allowlist: game files cannot be accidentally added normally.
 /*
+!/cache/
+/cache/*
+!/cache/mods/
+/cache/mods/*
+!/cache/mods/mod-sources.json
 !/.gitignore
 !/README.md
 !/LICENSE
 !/VERSION
 !/THIRD_PARTY.md
 !/installer.py
-!/mod-sources.json
 !/loader/
 /loader/*
 !/loader/main.lua
@@ -18,9 +22,11 @@
 !/loader/portable_loader/regex.lua
 !/loader/portable_loader/toml.lua
 !/loader/portable_loader/compatibility.lua
+!/loader/portable_loader/drag_targets.lua
+!/loader/portable_loader/ui_bounds.lua
 !/docs/
 /docs/*
-!/docs/PORTABILITY.md
+!/docs/COMPATIBILITY.md
 
 # Defence in depth, including inside allowlisted directories.
 ._*
@@ -47,32 +53,25 @@ __pycache__/
 *.so
 base_main.lua
 
-# Redistributable runtimes and Apple engine source only.
+# Redistributable runtimes and game-free Apple source archive only.
 !/desktop.py
 !/branding.py
 !/loader/portable_loader/branding.lua
 !/loader/portable_loader/settings.lua
+!/loader/portable_loader/music.lua
 !/loader/portable_loader/save_profiles.lua
 !/assets/
 !/assets/branding/
 !/assets/branding/**
+!/assets/music/
+/assets/music/*
+!/assets/music/main-menu.wav
 !/runtimes/
 /runtimes/*
 !/runtimes/README.md
 !/runtimes/love-11.5-win64.zip
 !/runtimes/love-11.5-macos.zip
-!/platforms/
-/platforms/*
-!/platforms/apple/
-!/platforms/apple/**
-/platforms/apple/downloads/
-/platforms/apple/apple-dependencies/
-/platforms/apple/SDL/
-/platforms/apple/build/
-/platforms/apple/game/*
-!/platforms/apple/game/main.lua
-/platforms/apple/love/platform/xcode/ios/libraries
-/platforms/apple/love/platform/xcode/macosx/Frameworks
+!/runtimes/lua-natic-apple-source.zip
 **/xcuserdata/
 **/._*
 **/.DS_Store

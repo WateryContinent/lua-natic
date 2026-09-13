@@ -78,6 +78,18 @@ function M.new(fs,compile,profiles)
         return fs.remove(path)
     end
     function nfs.getWorkingDirectory() return save..(cwd=='' and '' or '/'..cwd) end
+    function nfs.getNormalizedPath(path)
+        local relative=resolve(path)
+        return save..(relative=='' and '' or '/'..relative)
+    end
+    function nfs.lines(path)
+        local data,err=nfs.read(path)
+        if not data then error(err,2) end
+        return (data:gsub('\r\n','\n'):gsub('\r','\n')):gmatch('([^\n]*)\n?')
+    end
+    function nfs.mount()
+        return false,'Extract zipped mods into the mods folder before running Lua-natic.'
+    end
     function nfs.setWorkingDirectory(path)
         local ok,resolved=pcall(resolve,path)
         if not ok then return false,resolved end

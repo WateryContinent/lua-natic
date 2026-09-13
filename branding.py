@@ -38,6 +38,10 @@ def install_artwork(root, game, choice):
         shutil.copyfile(source / 'icons' / choice / f'icon.{extension}', destination / f'icon.{extension}')
     shutil.copyfile(root / 'loader/portable_loader/branding.lua', game / 'portable_loader/branding.lua')
     shutil.copyfile(root / 'loader/portable_loader/settings.lua', game / 'portable_loader/settings.lua')
+    shutil.copyfile(root / 'loader/portable_loader/music.lua', game / 'portable_loader/music.lua')
+    music = game / 'portable_loader/music'
+    music.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / 'assets/music/main-menu.wav', music / 'main-menu.wav')
     shutil.copyfile(root / 'loader/portable_loader/save_profiles.lua', game / 'portable_loader/save_profiles.lua')
     shutil.copyfile(destination / 'icon.png', game / 'resources/icon.png')
     (destination / 'choice.txt').write_text(choice + '\n')

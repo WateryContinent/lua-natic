@@ -102,6 +102,8 @@ function M.parse(source, filename)
         if not token then fail('expected value') end
         p=p+#token
         if token=='true' then return true elseif token=='false' then return false end
+        if token=='inf' or token=='+inf' then return math.huge end
+        if token=='-inf' then return -math.huge end
         local n=tonumber((token:gsub('_','')))
         if n then return n end
         fail('unsupported value '..token)

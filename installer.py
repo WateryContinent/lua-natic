@@ -25,7 +25,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parent
-MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility")
+MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "ui_bounds")
 GAME_DIRS = {"engine", "functions", "localization", "resources"}
 NATIVE_SUFFIXES = {".dll", ".dylib", ".so", ".exe", ".nro", ".nsp", ".xci"}
 MAX_DOWNLOAD = 128 * 1024 * 1024
@@ -37,7 +37,8 @@ def installer_version():
 
 
 def ignored(name):
-    return name.startswith("._") or name in {".DS_Store", "__MACOSX", ".git", ".github"}
+    return (name.startswith("._") or name in {".DS_Store", "__MACOSX", ".git", ".github"}
+            or name.casefold() in {"os x appicon.icns", "os x appicon.appiconset"})
 
 
 def safe_parts(name):
@@ -197,8 +198,60 @@ def unpack_mod(data, destination):
                 shutil.copyfileobj(src, dst)
 
 
+def checked_mod_revision(repository, ref):
+    # Always contact upstream, even when this ref already has a cached archive.
+    print("  Checking " + repository + " @ " + ref + "...", flush=True)
+    url = "https://api.github.com/repos/" + repository + "/commits/" + quote(ref, safe="")
+    try:
+        result = json.loads(download(url))
+    except OSError as error:
+        raise OSError("Could not check " + repository + " @ " + ref
+                      + ". Cached mods were not used without a version check. " + str(error)) from error
+    revision = result.get("sha") if isinstance(result, dict) else None
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+        raise ValueError("GitHub returned an invalid revision for " + repository)
+    return revision
+
+
+def cached_mod_download(url, repository, revision, filename):
+    parts = safe_parts(repository)
+    if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+        raise ValueError("Invalid mod cache identity")
+    if len(safe_parts(filename)) != 1:
+        raise ValueError("Invalid mod cache filename")
+    directory = ROOT / "cache" / "mods" / parts[0] / parts[1] / revision
+    payload = directory / filename
+    metadata = directory / (filename + ".json")
+    identity = {"url": url, "repository": repository, "revision": revision}
+    try:
+        info = json.loads(metadata.read_text(encoding="utf-8"))
+        if (isinstance(info, dict) and all(info.get(key) == value for key, value in identity.items())
+                and payload.stat().st_size <= MAX_DOWNLOAD):
+            data = payload.read_bytes()
+            if hashlib.sha256(data).hexdigest() == info.get("sha256"):
+                print("  Using cached " + repository + " (" + revision[:12] + ")", flush=True)
+                return data
+    except (OSError, ValueError):
+        pass
+
+    data = download(url)
+    info = dict(identity, sha256=hashlib.sha256(data).hexdigest())
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        # Publish completed files only; interrupted downloads never become hits.
+        with tempfile.TemporaryDirectory(prefix=".download-", dir=directory) as temporary:
+            temporary = Path(temporary)
+            (temporary / "payload").write_bytes(data)
+            (temporary / "metadata").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+            os.replace(temporary / "payload", payload)
+            os.replace(temporary / "metadata", metadata)
+    except OSError as error:
+        print("  Could not save the mod cache; continuing with this download: " + str(error))
+    return data
+
+
 def install_downloads(selection, mods_dir):
-    registry = json.loads((ROOT / "mod-sources.json").read_text(encoding="utf-8"))
+    registry = json.loads((ROOT / "cache" / "mods" / "mod-sources.json").read_text(encoding="utf-8"))
     available = registry["core"] + registry["extras"]
     if isinstance(selection, str):
         selection = [item["directory"] for item in (
@@ -214,10 +267,15 @@ def install_downloads(selection, mods_dir):
         print(f"  [{position}/{len(entries)}] " + item.get("label", item["directory"]), flush=True)
         record = dict(item)
         if "tree" in item:
+            print("  Checking " + repo + " source tree...", flush=True)
             url = "https://api.github.com/repos/" + repo + "/git/trees/" + item["tree"] + "?recursive=1"
             tree = json.loads(download(url))
             if tree.get("truncated"):
                 raise ValueError("Incomplete deck-skin source tree")
+            revision = tree.get("sha", "")
+            if not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+                raise ValueError("GitHub returned an invalid source tree for " + repo)
+            record["resolved_tree"] = revision
             blobs = []
             for member in tree["tree"]:
                 parts = safe_parts(member["path"])
@@ -226,7 +284,7 @@ def install_downloads(selection, mods_dir):
                 if member.get("mode") not in {"100644", "100755"}:
                     raise ValueError("Deck-skin links are not supported")
                 url = "https://api.github.com/repos/" + repo + "/git/blobs/" + member["sha"]
-                blob = json.loads(download(url))
+                blob = json.loads(cached_mod_download(url, repo, revision, member["sha"] + ".blob"))
                 if blob.get("encoding") != "base64":
                     raise ValueError("Unexpected GitHub blob encoding")
                 data = base64.b64decode(blob["content"])
@@ -241,8 +299,10 @@ def install_downloads(selection, mods_dir):
                 encoding="utf-8",
             )
         else:
-            url = "https://api.github.com/repos/" + repo + "/tarball/" + quote(item["ref"], safe="")
-            data = download(url)
+            revision = checked_mod_revision(repo, item["ref"])
+            record["resolved_commit"] = revision
+            url = "https://api.github.com/repos/" + repo + "/tarball/" + revision
+            data = cached_mod_download(url, repo, revision, "source.tar.gz")
             unpack_mod(data, destination)
             record["sha256"] = hashlib.sha256(data).hexdigest()
         records.append(record)
@@ -286,7 +346,66 @@ def inject_function_guard(file, pattern, marker, body):
     return "installed"
 
 
-def configure(stage, identity):
+def configure_amulet(mod, stage, report):
+    metadata = mod / "smods.json"
+    if not metadata.is_file() or json.loads(metadata.read_text(encoding="utf-8")).get("id") != "Amulet":
+        return
+    bootstrap = mod / "talisman.lua"
+    source = bootstrap.read_text(encoding="utf-8")
+    marker = "-- Lua-natic: virtual Amulet mounts"
+    if marker not in source:
+        source, count = re.subn(
+            r'\Alocal ffi = require\("ffi"\).*?(?=require\("talisman\.configinit"\))',
+            marker + "\n"
+            "assert(PORTABLE_LOVELY.mount_alias('talisman', _mod_dir_amulet .. '/talisman'))\n"
+            "assert(PORTABLE_LOVELY.mount_alias('big-num', _mod_dir_amulet .. '/big-num'))\n\n",
+            source, count=1, flags=re.S,
+        )
+        if count != 1:
+            raise ValueError("Amulet's startup code changed; its portable mount adapter needs updating.")
+        bootstrap.write_text(source, encoding="utf-8")
+    report.append({"file": str(bootstrap.relative_to(stage)), "portable_mounts": True})
+
+    numbers = mod / "big-num" / "omeganum.lua"
+    source = numbers.read_text(encoding="utf-8")
+    marker = "-- Lua-natic: table-backed numbers when FFI is unavailable"
+    if marker not in source:
+        source, imports = re.subn(
+            r'local ffi = require\("ffi"\)',
+            marker + '\nlocal ffi_available, ffi = pcall(require, "ffi")', source, count=1,
+        )
+        def portable_storage(match):
+            native = match.group(0).replace("local TalismanOmega =", "TalismanOmega =").replace(
+                "local TalismanOmega_sizeof =", "TalismanOmega_sizeof =")
+            return (
+                "local TalismanOmega, TalismanOmega_sizeof\nif ffi_available then\n"
+                + native + "\nelse\n"
+                "    TalismanOmega = function()\n"
+                "        return setmetatable({asize = 0, number = 0, sign = 0, _nan = false, _inf = false}, OmegaMeta)\n"
+                "    end\nend"
+            )
+        source, storage = re.subn(
+            r'ffi\.cdef\[\[.*?\]\]\s*local TalismanOmega = ffi\.typeof\("struct TalismanOmega"\)\s*'
+            r'local TalismanOmega_sizeof = assert\(ffi\.sizeof\("struct TalismanOmega"\)\)',
+            portable_storage, source, count=1, flags=re.S,
+        )
+        source, copying = re.subn(
+            r'ffi\.copy\(n,\s*self,\s*TalismanOmega_sizeof\)',
+            "if ffi_available then\n        ffi.copy(n, self, TalismanOmega_sizeof)\n"
+            "    else\n        n.asize, n.number, n.sign = self.asize, self.number, self.sign\n"
+            "        n._nan, n._inf = self._nan, self._inf\n    end", source, count=1,
+        )
+        source, metatype = re.subn(
+            r'ffi\.metatype\(TalismanOmega,\s*OmegaMeta\)',
+            'if ffi_available then ffi.metatype(TalismanOmega, OmegaMeta) end', source, count=1,
+        )
+        if (imports, storage, copying, metatype) != (1, 1, 1, 1):
+            raise ValueError("Amulet's number backend changed; its portable adapter needs updating.")
+        numbers.write_text(source, encoding="utf-8")
+    report.append({"file": str(numbers.relative_to(stage)), "ffi_optional": True})
+
+
+def configure(stage, identity, target=None):
     report = []
     loader = stage / "portable_loader"
     loader.mkdir(exist_ok=True)
@@ -309,12 +428,28 @@ def configure(stage, identity):
             "    t.appendidentity = true\n"
             "end\n"
         )
+    if target == "ios":
+        with (stage / "conf.lua").open("a", encoding="utf-8") as output:
+            output.write(
+                "\n-- Lua-natic: Retina rendering with logical touch coordinates.\n"
+                "local lua_natic_retina_conf = love.conf\n"
+                "function love.conf(t)\n"
+                "    if lua_natic_retina_conf then lua_natic_retina_conf(t) end\n"
+                "    t.window = t.window or {}\n"
+                "    t.window.highdpi = true\n"
+                "    t.window.usedpiscale = true\n"
+                "end\n"
+            )
+        report.append({"file": "conf.lua", "ios_highdpi": True, "ios_usedpiscale": True})
     for mod in (stage / "mods").iterdir():
         if not mod.is_dir() or ignored(mod.name):
             continue
         # Identify Steamodded by its core module layout, not the folder name.
+        configure_amulet(mod, stage, report)
         core = mod / "src" / "core.lua"
-        logging = mod / "src" / "logging.lua"
+        logging = mod / "src" / "preflight" / "logging.lua"
+        if not logging.is_file():
+            logging = mod / "src" / "logging.lua"
         index = mod / "src" / "index.lua"
         utils = mod / "src" / "utils.lua"
         if not all(p.is_file() for p in (core, logging, index, utils)):
@@ -340,7 +475,8 @@ def configure(stage, identity):
 
 def resolve_mods(selection, entries):
     registry = {item["directory"]: item for item in entries}
-    selected = set(selection) | {"Steamodded"}
+    # Preserve older commands while installing only the replacement backend.
+    selected = {"Amulet" if name == "Talisman" else name for name in selection} | {"Steamodded"}
     # Keep unavailable entries visible in the menu without enabling them.
     # Bulk selection skips them; explicit CLI requests are rejected by desktop.py.
     selected = {name for name in selected if not registry.get(name, {}).get("unavailable_reason")}
@@ -497,7 +633,7 @@ def choose_mods(initial, entries, plain=False):
                 selected = {"Steamodded"}
             elif key == "r":
                 selected = resolve_mods([item["directory"] for item in entries
-                                         if item["directory"] in {"Steamodded", "Cryptid", "Talisman"}], entries)
+                                         if item["directory"] in {"Steamodded", "Cryptid", "Amulet"}], entries)
             elif key == " ":
                 name = entries[current]["directory"]
                 if name == "Steamodded":
@@ -557,11 +693,18 @@ def validate_game_path(source):
 def require_local_steamodded(source):
     if not source.is_dir():
         raise ValueError("--mods-dir must be an existing directory")
-    required = ("core.lua", "logging.lua", "index.lua", "utils.lua")
-    if not any(mod.is_dir() and not ignored(mod.name)
-               and all((mod / "src" / name).is_file() for name in required)
-               for mod in source.iterdir()):
+    required = ("core.lua", "index.lua", "utils.lua")
+    frameworks = [mod for mod in source.iterdir()
+                  if mod.is_dir() and not ignored(mod.name)
+                  and all((mod / "src" / name).is_file() for name in required)
+                  and any((mod / "src" / name).is_file()
+                          for name in ("logging.lua", "preflight/logging.lua"))]
+    if not frameworks:
         raise ValueError("Your local Mods folder must include Steamodded. Add it there, or omit --mods-dir to download it.")
+    if len(frameworks) > 1:
+        raise ValueError("Your local Mods folder contains multiple Steamodded installations: "
+                         + ", ".join(sorted(mod.name for mod in frameworks))
+                         + ". Keep one, or omit --mods-dir to download the pinned version.")
 
 
 def validate_paths(args):
@@ -589,7 +732,7 @@ def validate_paths(args):
 
 
 def planned_mods(args):
-    registry = json.loads((ROOT / "mod-sources.json").read_text(encoding="utf-8"))
+    registry = json.loads((ROOT / "cache" / "mods" / "mod-sources.json").read_text(encoding="utf-8"))
     entries = registry["core"] + registry["extras"]
     names = args.select_mods or []
     if args.download_mods:
@@ -647,7 +790,7 @@ def interactive_setup(args):
     if args.mods_dir:
         print("Lua-natic is required. Using local mods from: " + str(args.mods_dir))
     else:
-        registry = json.loads((ROOT / "mod-sources.json").read_text(encoding="utf-8"))
+        registry = json.loads((ROOT / "cache" / "mods" / "mod-sources.json").read_text(encoding="utf-8"))
         entries = registry["core"] + registry["extras"]
         initial = args.select_mods
         if initial is None:

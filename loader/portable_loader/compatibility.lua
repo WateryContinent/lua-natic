@@ -37,6 +37,35 @@ local function install_mobile_shaders(runtime)
 end
 
 
+local function install_ios_menu_card_rendering(runtime)
+    if love.system.getOS()~='iOS' then return end
+    local draw_shader=Sprite.draw_shader
+    local reported=false
+    function Sprite:draw_shader(shader,shadow_height,send,no_tilt,other_obj,...)
+        local card=self.role and self.role.draw_major
+        local center=card and card.config and card.config.center
+        local children=card and card.children
+        if G.title_top and card and card.area==G.title_top and center and center.key=='c_base'
+            and children and (self==children.center or self==children.front)
+            and not shadow_height and not other_obj and (not shader or shader=='dissolve') then
+            -- Only the decorative menu Ace's face bypasses the mobile shader.
+            -- Shadow, seals, other title cards and all gameplay draws stay intact.
+            love.graphics.push('all')
+            love.graphics.setShader()
+            love.graphics.setColor(1,1,1,math.max(0,1-math.min(1,math.abs(card.dissolve or 0))))
+            local ok,err=pcall(self.draw_self,self)
+            love.graphics.pop()
+            if not ok then error(err,0) end
+            if not reported then
+                reported=true
+                runtime.log('iOS menu Ace: using plain face rendering')
+            end
+            return
+        end
+        return draw_shader(self,shader,shadow_height,send,no_tilt,other_obj,...)
+    end
+end
+
 local function activate_mobile()
     local platform=love.system.getOS()
     if platform~='iOS' and platform~='Android' then return false end
@@ -49,16 +78,59 @@ end
 local function install_mobile_controls()
     if not activate_mobile() then return end
     G.CONTROLLER:set_HID_flags('touch')
+    local drag_targets=require('portable_loader.drag_targets').install()
 
     local function shop_card(card)
         return G.shop_jokers and card.area==G.shop_jokers
             and G.STATE==G.STATES.SHOP and not G.SETTINGS.paused
     end
 
+    local function draggable_shop_card(card)
+        return drag_targets.is_shop_card(card) and not G.SETTINGS.paused
+    end
+
+    -- CardArea resets shop cards to non-draggable whenever it assigns ranks.
+    -- Apply the mobile exception after that reset, not only in Card.update.
+    local set_ranks=CardArea.set_ranks
+    CardArea.set_ranks=function(self,...)
+        local result=set_ranks(self,...)
+        if self==G.shop_jokers or self==G.shop_vouchers or self==G.shop_booster then
+            for _,card in ipairs(self.cards) do
+                if draggable_shop_card(card) then card.states.drag.can=true end
+            end
+        end
+        return result
+    end
+
+    -- Keep the drag attached to one finger rather than relying on SDL's
+    -- emulated mouse position. LOVE touch positions already use window units.
+    local set_cursor_position=Controller.set_cursor_position
+    local primary_touch
+    Controller.set_cursor_position=function(self,...)
+        local result=set_cursor_position(self,...)
+        if self.HID.touch then
+            local touches=love.touch.getTouches()
+            local present=false
+            for _,id in ipairs(touches) do
+                if id==primary_touch then present=true; break end
+            end
+            if not present then primary_touch=touches[1] end
+            if primary_touch then
+                local x,y=love.touch.getPosition(primary_touch)
+                self.cursor_position.x,self.cursor_position.y=x,y
+                G.CURSOR.T.x,G.CURSOR.T.y=x/(G.TILESCALE*G.TILESIZE),y/(G.TILESCALE*G.TILESIZE)
+                G.CURSOR.VT.x,G.CURSOR.VT.y=G.CURSOR.T.x,G.CURSOR.T.y
+            end
+        else
+            primary_touch=nil
+        end
+        return result
+    end
+
     local update_card=Card.update
     Card.update=function(self,...)
         local result=update_card(self,...)
-        if shop_card(self) then self.states.drag.can=true end
+        if draggable_shop_card(self) then self.states.drag.can=true end
         if self.area~=G.shop_jokers then self._lunatic_buy_pending=nil end
         return result
     end
@@ -80,29 +152,9 @@ local function install_mobile_controls()
     Card.stop_drag=function(self,...)
         local controller=G.CONTROLLER
         local point=controller.cursor_up and controller.cursor_up.T
-        local destination
-        if shop_card(self) and not self._lunatic_buy_pending
-            and not controller.is_cursor_down and not controller.locked
-            and not controller.locks.frame and not G.OVERLAY_MENU
-            and not (G.GAME.STOP_USE and G.GAME.STOP_USE>0) then
-            if self.ability.set=='Joker' then
-                destination=G.jokers
-            elseif self.ability.consumeable then
-                destination=G.consumeables
-            elseif self.ability.set=='Default' or self.ability.set=='Enhanced' then
-                destination=G.deck
-            end
-        end
-        local dropped=destination and point and destination:collides_with_point(point)
+        local targeted,perform=drag_targets.take_drop(self,point)
         local result=stop_drag(self,...)
-        if dropped and shop_card(self) then
-            local button={config={ref_table=self,id='buy'}}
-            G.FUNCS.can_buy(button)
-            if button.config.button=='buy_from_shop'
-                and G.FUNCS.check_for_buy_space(self) then
-                G.FUNCS.buy_from_shop(button)
-            end
-        end
+        if targeted and perform then perform() end
         return result
     end
 end
@@ -167,43 +219,71 @@ local function install_menu(runtime)
     end
 
 
-    -- Add a separate branding row wherever the base game builds its version UI.
+    -- Coordinate the independently-created version/status boxes as one stack.
     local init_box=UIBox.init
-    local function add_version_label(node)
-        if type(node)~='table' or not node.nodes then return end
-        if node.config and node.config.id=='lunatic_version_group' then return end
-        for index,child in pairs(node.nodes) do
-            local config=type(child)=='table' and child.config
-            local text=config and config.text
-            if type(text)=='string' and child.n==G.UIT.T
-                and ((G.VERSION and text==G.VERSION)
-                    or text:match('^%d+%.%d+%.%d+[%w%.~%-]*%-FULL$')) then
-                node.nodes[index]={n=G.UIT.C,config={align='cr',id='lunatic_version_group'},nodes={
-                    {n=G.UIT.R,config={align='cr'},nodes={child}},
-                    -- Steamodded draws its own line below the game version.
-                    -- Reserve that line before placing our label underneath.
-                    {n=G.UIT.R,config={
-                        align='cr',minh=SMODS and (config.scale or 0.3)*1.5 or 0.05
-                    },nodes={}},
-                    {n=G.UIT.R,config={align='cr',padding=0.02},nodes={
-                        {n=G.UIT.T,config={
-                            text='Lua-natic '..M.VERSION,
-                            scale=config.scale or 0.3,
-                            colour=G.C.WHITE,shadow=config.shadow
-                        }}
-                    }}
-                }}
-            else
-                add_version_label(child)
+    local version_boxes=setmetatable({}, {__mode='v'})
+    local version_origin={x=0,y=0}
+    local function version_kind(node)
+        if type(node)~='table' then return end
+        local text=node.config and node.config.text
+        if node.n==G.UIT.T and type(text)=='string' then
+            if text==G.VERSION or text:match('^%d+%.%d+%.%d+[%w%.~%-]*%-FULL$') then return 'game' end
+            if text:match('^Steamodded ') then return 'steamodded' end
+            if text:match('%-MULTIPLAYER$') then return 'multiplayer' end
+            if MP and MP.LOBBY and (text==localize('k_in_lobby')
+                or text==localize('k_connected') or text==localize('k_warn_service')) then
+                return 'status'
+            end
+        end
+        for _,child in pairs(node.nodes or {}) do
+            local kind=version_kind(child)
+            if kind then return kind end
+        end
+    end
+    local function stack_versions()
+        local y=version_origin.y
+        for _,kind in ipairs({'game','steamodded','multiplayer','lunatic','status'}) do
+            local box=version_boxes[kind]
+            if box and not box.REMOVED then
+                local offset={x=version_origin.x,y=y}
+                box.config.align='tri'
+                box.config.major=G.ROOM_ATTACH
+                box.config.offset=offset
+                box:set_alignment({major=G.ROOM_ATTACH,type='tri',offset=offset,bond='Weak'})
+                box:align_to_major()
+                y=y+box.T.h+0.06
             end
         end
     end
     UIBox.init=function(self,args,...)
+        local kind=args and args.lua_natic_version_kind
         if args and args.definition then
-            add_version_label(args.definition)
+            if not kind and args.config and args.config.align=='tri'
+                and args.config.major==G.ROOM_ATTACH then
+                kind=version_kind(args.definition)
+            end
             mobile_mod_tiles(args.definition)
         end
-        return init_box(self,args,...)
+        local result=init_box(self,args,...)
+        if kind then
+            version_boxes[kind]=self
+            if kind=='game' then
+                local offset=args.config.offset or {}
+                version_origin={x=offset.x or 0,y=offset.y or 0}
+                local old=version_boxes.lunatic
+                if old and not old.REMOVED then old:remove() end
+                version_boxes.lunatic=UIBox({
+                    lua_natic_version_kind='lunatic',
+                    definition={n=G.UIT.ROOT,config={align='cr',colour=G.C.CLEAR},nodes={
+                        {n=G.UIT.T,config={text='Lua-natic '..M.VERSION,
+                            scale=0.3,colour=G.C.WHITE,shadow=true}}
+                    }},
+                    config={align='tri',major=G.ROOM_ATTACH,bond='Weak',offset={x=0,y=0}}
+                })
+            end
+            stack_versions()
+        end
+        return result
     end
 
     local main_menu=create_UIBox_main_menu_buttons
@@ -249,10 +329,10 @@ local function install_menu(runtime)
             text_row('Portable Lua mod loader'),
             text_row(platform..' | LOVE '..engine_version()),
             text_row('Loaded mods: '..tostring(#mods)),
-            text_row('Lovely 0.7.1 format (partial support)',0.3),
+            text_row('Lovely 0.9.0 format (partial support)',0.3),
         }
         if mobile then
-            contents[#contents+1]=text_row('Drag shop cards to their slots or deck.',0.3)
+            contents[#contents+1]=text_row('Swipe shop cards up, or drag them to their slots.',0.3)
         end
         if G.FUNCS.mods_button then
             contents[#contents+1]=UIBox_button{
@@ -345,6 +425,7 @@ function M.install(runtime)
         require('portable_loader.branding').install()
     end
     install_mobile_shaders(runtime)
+    install_ios_menu_card_rendering(runtime)
     install_menu(runtime)
     if love.filesystem.getInfo('portable_loader/settings.lua') then
         require('portable_loader.settings').install(M.VERSION, runtime)

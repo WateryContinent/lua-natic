@@ -19,32 +19,37 @@ From this folder, run:
 python3 installer.py
 ```
 
-Choose your game and output folder, then use **arrow keys and Space** to tick mods.
+Choose your game and build type, then use **arrow keys and Space** to tick mods.
 Press **Enter** to review and confirm. Use `--plain` for numbered prompts instead.
 Lua-natic and Steamodded are always included. Other mods are optional; dependencies are selected automatically.
 
-The new game folder defaults to `dist/Balatro.love/`. Transfer it using your runtime's usual setup.
+The game-folder export is created at `dist/game/Lua-natic.love/`. Transfer it using your runtime's usual setup.
 Your original files aren't changed.
 
 Prefer a single command? Use `python3 installer.py --game "/path/to/Balatro.love" --download-mods core`.
 
-[Setup options and troubleshooting](docs/PORTABILITY.md) · [Credits](THIRD_PARTY.md)
+[Mod compatibility](docs/COMPATIBILITY.md) · [Credits](THIRD_PARTY.md)
 
 ## Choose where it goes
 
-The menu asks for a **destination folder**, then an **output name**, and shows the full path before starting. Existing files are never replaced.
+Exports stay beside the installer, separated by platform:
 
-Use `--destination` for a parent folder, or `--output` for an exact new path. Quote paths containing spaces. Relative paths start from your terminal's current folder.
+- Xcode: `dist/xcode/Lua-natic-iOS/`
+- Windows: `dist/windows/Lua-natic/`
+- Mac: `dist/macos/Lua-natic.app`
+- Game folder: `dist/game/Lua-natic.love/`
+
+If the selected platform folder contains files, the installer asks before clearing it. Other platforms and older exports directly under `dist` stay untouched. Legacy `--destination` and `--output` options do not change these paths.
 
 ## Windows .exe
 
 The game-free Windows runtime and DLLs are bundled. Run on Windows, Mac, or Linux:
 
 ```sh
-python3 installer.py --game "/path/to/your/game" --target windows --destination "/path/to/output" --download-mods core
+python3 installer.py --game "/path/to/your/game" --target windows --download-mods core
 ```
 
-Open `Lua-natic/Lua-natic.exe` in that destination on Windows. Keep the entire output folder together, including the DLLs. On Windows, use `py` instead of `python3` if needed.
+Open `dist/windows/Lua-natic/Lua-natic.exe` on Windows. Keep the entire output folder together, including the DLLs. On Windows, use `py` instead of `python3` if needed.
 
 ## Mac .app
 
@@ -55,38 +60,37 @@ You can create the **.app from the installer or build it from source in Xcode**.
 Run on a Mac; the game-free Mac runtime is bundled:
 
 ```sh
-python3 installer.py --game "/path/to/your/game" --target macos --destination "/path/to/output" --download-mods core
+python3 installer.py --game "/path/to/your/game" --target macos --download-mods core
 ```
 
-Open `Lua-natic.app` in that destination. Packaging uses a local ad-hoc signature, not Apple notarization.
+Open `dist/macos/Lua-natic.app`. Packaging uses a local ad-hoc signature, not Apple notarization.
 
 ### Xcode (Mac or iPhone)
 
-Install Xcode, Node.js and CMake. The repo includes the LOVE engine source and Apple workspace; setup downloads the additional native dependencies.
+Install Xcode, Node.js and CMake. Choose **iOS / Xcode workspace** in the installer, or run the command below. Setup extracts the bundled Apple source ZIP and downloads its additional native dependencies.
 
 ```sh
-node platforms/apple/setup.mjs
-python3 installer.py --game "/path/to/your/game" --output dist/Balatro.love --download-mods core
-open platforms/apple/Lua-natic.xcworkspace
+python3 installer.py --game "/path/to/your/game" --target ios --download-mods core
+open dist/xcode/Lua-natic-iOS/Lua-natic.xcworkspace
 ```
 
-In Xcode, set the app target's **Build Settings > User-Defined > LOVE_GAME_DIR** to the full path of `dist/Balatro.love`. Without it, you get a small game-free placeholder.
+Your game path and chosen icon are already configured. Keep the generated folder together. Other platform exports will not remove it; back it up before confirming replacement of the Xcode export.
 
 Choose **Lua-natic macOS** and **My Mac** to build the Mac app. For iPhone, choose **Lua-natic iOS**, select your physical device, and choose your signing team. No simulators.
 
 Or build the Mac app from Terminal:
 
 ```sh
-LOVE_GAME_DIR="$PWD/dist/Balatro.love" bash platforms/apple/build.sh macos
+bash dist/xcode/Lua-natic-iOS/build.sh macos
 ```
 
-The result is in `platforms/apple/build/Build/Products/Release/Lua-natic.app`. `bash platforms/apple/build.sh ios` creates an unsigned device build; use Xcode signing to install it.
+The result is in `dist/xcode/Lua-natic-iOS/build/Build/Products/Release/Lua-natic.app`. Use `bash dist/xcode/Lua-natic-iOS/build.sh ios` for an unsigned device build, or Xcode signing to install it.
 
 The bundled runtimes contain no Balatro files. See [runtime credits](runtimes/README.md).
 
 ### App names
 
-The application names are fixed: `Lua-natic.exe` on Windows and `Lua-natic.app` on Mac. The menu asks where to put the output, not what to rename the app. Game-folder output defaults to `Lua-natic.love`. Windows DLLs stay beside `Lua-natic.exe`; its containing folder can still have a custom path when using `--output`.
+The application names are fixed: `Lua-natic.exe` on Windows and `Lua-natic.app` on Mac. Game-folder output is named `Lua-natic.love`. Windows DLLs stay beside `Lua-natic.exe`.
 
 ## Separate Cryptid saves
 
@@ -96,8 +100,12 @@ Enable or disable Cryptid in Mods, then restart. Mod enable/disable choices carr
 
 The first launch with this change starts fresh profiles. Your previous mixed saves are left untouched and are not automatically imported.
 
-### Banner and Multiplayer
+## License
 
-**Banner** is available in the mod picker. It is pinned to version 1.1.1 because newer Banner releases require a newer Steamodded.
+Copyright (c) 2026 Lua-natic contributors.
 
-**Multiplayer** is listed but cannot currently be enabled: its 0.5.5 release requires Steamodded BETA-1620a and Lovely 0.9, newer than Lua-natic provides. It also conflicts with the bundled JokerDisplay version. Select-all skips unavailable entries, and an explicit `--select-mods Multiplayer` reports the incompatibility before installing anything. Listing the mod does not mean multiplayer networking is supported yet.
+Lua-natic's original code is licensed under [GNU GPL v3.0](LICENSE) (`GPL-3.0-only`). Third-party code, mods and runtimes retain their own licenses; see [Credits](THIRD_PARTY.md).
+
+### Mod cache
+
+Downloads and the mod catalog (`mod-sources.json`) live in `cache/mods` beside the installer. Each install checks the selected GitHub version/ref before reusing downloads; it does not automatically switch to the latest release. Internet access is still required for that check. Rebuilding `dist` keeps the cache. To clear downloads, delete the folders inside `cache/mods`, but keep `mod-sources.json`. Only the catalog is tracked in GitHub; downloads stay ignored. Local `--mods-dir` installs do not use the download cache.
