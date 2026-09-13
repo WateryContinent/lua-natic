@@ -27,10 +27,12 @@ function M.install()
         end
         active, zones = nil, {}
     end
+    M.cancel = clear
 
     local function available()
         local controller = G.CONTROLLER
         return controller and G.GAME and G.STAGE == G.STAGES.RUN
+            and not controller.lua_natic_cancel_touch
             and not G.SETTINGS.paused and not G.OVERLAY_MENU
             and not controller.locked and not controller.lock_input
             and not (G.GAME.STOP_USE and G.GAME.STOP_USE > 0)
@@ -178,6 +180,7 @@ function M.install()
 
     function M.take_drop(card, point)
         if not active or active.card ~= card then return false end
+        if G.CONTROLLER.lua_natic_cancel_touch then clear(); return false end
         local kind
         if point and not G.CONTROLLER.is_cursor_down then
             for _, zone in ipairs(zones) do
@@ -194,6 +197,14 @@ function M.install()
             if kind == 'sell' then card.lua_natic_drag_sell_pending = true end
             local result = G.FUNCS[checks[kind][2]](button)
             if result == false and kind == 'sell' then card.lua_natic_drag_sell_pending = nil end
+            if result ~= false then
+                local tutorial = G.OVERLAY_TUTORIAL
+                if tutorial and tutorial.button_listen == checks[kind][2] and G.FUNCS.tut_next then
+                    G.FUNCS.tut_next()
+                end
+                local input = package.loaded['portable_loader.touch_input']
+                if input and input.feedback then input.feedback() end
+            end
         end
     end
     return M

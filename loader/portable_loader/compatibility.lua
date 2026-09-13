@@ -88,7 +88,9 @@ local function install_mobile_controls()
     end
 
     local function draggable_shop_card(card)
-        return drag_targets.is_shop_card(card) and not G.SETTINGS.paused
+        return G.CONTROLLER.HID.touch and card.area and not G.SETTINGS.paused
+            and (drag_targets.is_shop_card(card) or card.area==G.pack_cards
+                or card.area.config.type=='consumeable')
     end
 
     -- CardArea resets shop cards to non-draggable whenever it assigns ranks.
@@ -96,35 +98,11 @@ local function install_mobile_controls()
     local set_ranks=CardArea.set_ranks
     CardArea.set_ranks=function(self,...)
         local result=set_ranks(self,...)
-        if self==G.shop_jokers or self==G.shop_vouchers or self==G.shop_booster then
+        if self==G.shop_jokers or self==G.shop_vouchers or self==G.shop_booster
+            or self==G.pack_cards or self.config.type=='consumeable' then
             for _,card in ipairs(self.cards) do
                 if draggable_shop_card(card) then card.states.drag.can=true end
             end
-        end
-        return result
-    end
-
-    -- Keep the drag attached to one finger rather than relying on SDL's
-    -- emulated mouse position. LOVE touch positions already use window units.
-    local set_cursor_position=Controller.set_cursor_position
-    local primary_touch
-    Controller.set_cursor_position=function(self,...)
-        local result=set_cursor_position(self,...)
-        if self.HID.touch then
-            local touches=love.touch.getTouches()
-            local present=false
-            for _,id in ipairs(touches) do
-                if id==primary_touch then present=true; break end
-            end
-            if not present then primary_touch=touches[1] end
-            if primary_touch then
-                local x,y=love.touch.getPosition(primary_touch)
-                self.cursor_position.x,self.cursor_position.y=x,y
-                G.CURSOR.T.x,G.CURSOR.T.y=x/(G.TILESCALE*G.TILESIZE),y/(G.TILESCALE*G.TILESIZE)
-                G.CURSOR.VT.x,G.CURSOR.VT.y=G.CURSOR.T.x,G.CURSOR.T.y
-            end
-        else
-            primary_touch=nil
         end
         return result
     end
@@ -159,6 +137,7 @@ local function install_mobile_controls()
         if targeted and perform then perform() end
         return result
     end
+    require('portable_loader.touch_input').install()
 end
 
 

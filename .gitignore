@@ -27,9 +27,11 @@
 !/loader/portable_loader/drag_targets.lua
 !/loader/portable_loader/tap_inspect.lua
 !/loader/portable_loader/mobile_buttons.lua
+!/loader/portable_loader/touch_input.lua
 !/docs/
 /docs/*
 !/docs/COMPATIBILITY.md
+!/docs/MOBILE_CONTROLS.md
 
 # Defence in depth, including inside allowlisted directories.
 ._*
