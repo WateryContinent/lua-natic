@@ -95,3 +95,9 @@ Lua-natic keeps Cryptid and non-Cryptid games in separate save profiles. With th
 Enable or disable Cryptid in Mods, then restart. Mod enable/disable choices carry across; runs, progress, settings and mod configuration stay separate. A custom `--identity` is used as the prefix for both profiles.
 
 The first launch with this change starts fresh profiles. Your previous mixed saves are left untouched and are not automatically imported.
+
+### Banner and Multiplayer
+
+**Banner** is available in the mod picker. It is pinned to version 1.1.1 because newer Banner releases require a newer Steamodded.
+
+**Multiplayer** is listed but cannot currently be enabled: its 0.5.5 release requires Steamodded BETA-1620a and Lovely 0.9, newer than Lua-natic provides. It also conflicts with the bundled JokerDisplay version. Select-all skips unavailable entries, and an explicit `--select-mods Multiplayer` reports the incompatibility before installing anything. Listing the mod does not mean multiplayer networking is supported yet.

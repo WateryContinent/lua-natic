@@ -5,6 +5,8 @@
     {"directory": "Talisman", "description": "Big-number support for scores beyond the normal numerical limits.", "repository": "SpectralPack/Talisman", "ref": "v2.5"}
   ],
   "extras": [
+    {"directory": "Banner", "label": "Banner", "description": "Choose which Jokers, consumables and other content can appear. Pinned to 1.1.1 for the bundled Steamodded version.", "repository": "SylviBlossom/Banner", "ref": "6670beca6ad1b63b60ebe36ae1af62df97083462", "requires": ["Steamodded"]},
+    {"directory": "Multiplayer", "label": "Multiplayer (unavailable)", "description": "Online competitive Balatro. Not selectable yet: requires newer Steamodded and Lovely support, plus a newer JokerDisplay when installed.", "repository": "Balatro-Multiplayer/BalatroMultiplayer", "ref": "v0.5.5", "requires": ["Steamodded"], "unavailable_reason": "Multiplayer 0.5.5 requires Steamodded >=1.0.0~BETA-1620a, Lovely >=0.9, and JokerDisplay >=1.9.6 when installed. Lua-natic currently bundles older versions; multiplayer networking also needs platform compatibility work."},
     {"directory": "JokerDisplay", "label": "Joker Display", "description": "Shows useful information beneath your Jokers.", "repository": "nh6574/JokerDisplay", "ref": "v1.9.1"},
     {"directory": "Saturn", "description": "Quality-of-life changes for Balatro.", "repository": "OceanRamen/Saturn", "ref": "alpha-0.2.2-E-qf3"},
     {"directory": "HandyBalatro", "label": "Handy Mod", "description": "Extra controls, shortcuts, and configurable key bindings.", "repository": "SleepyG11/HandyBalatro", "ref": "v1.5.1p"},

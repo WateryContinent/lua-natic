@@ -35,3 +35,6 @@ Sources and binary release provenance: [LOVE 11.5](https://github.com/love2d/lov
 ## Supplied branding artwork
 
 `assets/branding` and the `LuaNatic*` Xcode icon sets contain the title logo and five game/mod-inspired icon designs supplied by the project owner. These are not LOVE's stock artwork and are not covered by Lua-natic's code license; underlying artwork rights remain with their respective owners.
+
+- [Banner](https://github.com/SylviBlossom/Banner), by SylviBlossom: pinned to 1.1.1 at `6670beca6ad1b63b60ebe36ae1af62df97083462`; downloaded only when selected.
+- [Balatro Multiplayer](https://github.com/Balatro-Multiplayer/BalatroMultiplayer), by Virtualized and contributors: v0.5.5 catalog entry, currently unavailable due to loader/dependency requirements. No multiplayer files are bundled.

@@ -147,6 +147,10 @@ def main(api):
     root = api.ROOT.resolve()
     catalog = json.loads((root / 'mod-sources.json').read_text())
     entries = catalog['core'] + catalog['extras']
+    unavailable = {entry['directory']: entry for entry in entries if entry.get('unavailable_reason')}
+    for requested in args.select_mods or []:
+        if requested in unavailable:
+            raise ValueError(unavailable[requested]['unavailable_reason'])
     if args.list_mods:
         for entry in entries:
             print(f"{entry['directory']}: {entry.get('label', entry['directory'])}" +
@@ -206,6 +210,9 @@ def main(api):
     if interactive and not mods:
         selected = api.choose_mods(selected, entries, plain=args.plain)
     selected = api.resolve_mods(selected, entries)
+    if args.download_mods == 'all':
+        for entry in unavailable.values():
+            print('Skipping ' + entry['directory'] + ': ' + entry['unavailable_reason'])
     if interactive and not any(value == '--icon' or value.startswith('--icon=') for value in sys.argv):
         args.icon = choose_icon(args.icon)
     print(f'\nGame:   {source.resolve()}\nOutput: {output}\nType:   {args.target}\nSaves:  {args.identity}')

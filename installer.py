@@ -341,11 +341,16 @@ def configure(stage, identity):
 def resolve_mods(selection, entries):
     registry = {item["directory"]: item for item in entries}
     selected = set(selection) | {"Steamodded"}
+    # Keep unavailable entries visible in the menu without enabling them.
+    # Bulk selection skips them; explicit CLI requests are rejected by desktop.py.
+    selected = {name for name in selected if not registry.get(name, {}).get("unavailable_reason")}
     pending = list(selected)
     while pending:
         name = pending.pop()
         if name not in registry:
             raise ValueError("Unknown mod: " + name)
+        if registry[name].get("unavailable_reason"):
+            raise ValueError(registry[name]["unavailable_reason"])
         for dependency in registry[name].get("requires", []):
             if dependency not in selected:
                 selected.add(dependency)
