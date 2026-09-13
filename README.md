@@ -28,3 +28,4 @@ installer hasn't been tested end-to-end. Keep your working copy safe.
 **Don't upload the output folder: it contains your game.**
 
 [Setup options and troubleshooting](docs/PORTABILITY.md) · [Credits](THIRD_PARTY.md)
+
