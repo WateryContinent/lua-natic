@@ -5,6 +5,29 @@ function M.install(runtime)
     local base_say_stuff=Card_Character.say_stuff
     love.load=function(...)
         load_game(...)
+        -- Slot counters can retain the drawable built while their reference
+        -- was nil. Refresh that cache without changing the actual slot limits.
+        local update_text=UIElement.update_text
+        UIElement.update_text=function(self,...)
+            local result=update_text(self,...)
+            local c=self.config
+            local ref=c and c.ref_table
+            local key=c and c.ref_value
+            if ref and ref.card_count~=nil and
+                (key=='card_count' or key=='card_limit' or key=='true_card_limit') then
+                local value=ref[key]
+                if value==nil and key=='true_card_limit' then value=ref.card_limit end
+                local text=value~=nil and tostring(value) or ''
+                if c._lunatic_slot_text~=text or c._lunatic_slot_drawable~=c.text_drawable or c.text~=text then
+                    c.text=text
+                    local font=c.font or (c.lang or G.LANG).font
+                    c.text_drawable=love.graphics.newText(font.FONT,{G.C.WHITE,text})
+                    c._lunatic_slot_text=text
+                    c._lunatic_slot_drawable=c.text_drawable
+                end
+            end
+            return result
+        end
         -- Steamodded renders deck skins using per-suit palettes rather than
         -- colourblind_option. Keep the global toggle connected to those skins.
         if SMODS and SMODS.DeckSkins and G.FUNCS.refresh_contrast_mode then

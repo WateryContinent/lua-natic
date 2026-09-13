@@ -33,6 +33,8 @@ __pycache__/
 *.nro
 *.nsp
 *.xci
+*.ipa
+*.xcarchive
 *.zip
 *.tar.gz
 *.png
