@@ -26,7 +26,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parent
-MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "tap_inspect", "mobile_buttons", "touch_input", "banner_touch", "crash_info")
+MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "tap_inspect", "mobile_buttons", "touch_input", "banner_touch", "crash_info", "joker_display_rendering")
 GAME_DIRS = {"engine", "functions", "localization", "resources"}
 NATIVE_SUFFIXES = {".dll", ".dylib", ".so", ".exe", ".nro", ".nsp", ".xci"}
 MAX_DOWNLOAD = 128 * 1024 * 1024
