@@ -2,6 +2,8 @@
 from pathlib import Path
 import shutil
 import struct
+import subprocess
+import tempfile
 
 
 ICONS = {
@@ -29,13 +31,53 @@ def choose_icon(default):
         print('Choose a number from 1 to 5.')
 
 
-def install_artwork(root, game, choice):
+def create_macos_icon(source, destination):
+    """Bake a rounded, inset Mac icon using built-in macOS tools."""
+    script = r'''
+ObjC.import('AppKit');
+function run(args) {
+    var source = $.NSImage.alloc.initWithContentsOfFile(args[0]);
+    if (!source) throw new Error('Could not open the app icon');
+    var image = $.NSImage.alloc.initWithSize($.NSMakeSize(1024, 1024));
+    image.lockFocus();
+    $.NSGraphicsContext.currentContext.imageInterpolation = $.NSImageInterpolationHigh;
+    $.NSColor.clearColor.set();
+    $.NSRectFill($.NSMakeRect(0, 0, 1024, 1024));
+    var bounds = $.NSMakeRect(100, 100, 824, 824);
+    $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(bounds, 184, 184).addClip();
+    source.drawInRectFromRectOperationFraction(bounds, $.NSZeroRect,
+        $.NSCompositingOperationSourceOver, 1);
+    image.unlockFocus();
+    var bitmap = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation);
+    var data = bitmap.representationUsingTypeProperties($.NSPNGFileType, $({}));
+    if (!data.writeToFileAtomically(args[1], true)) throw new Error('Could not write the Mac icon');
+}
+'''
+    master = destination / 'icon-macos.png'
+    subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', script,
+                    str(source), str(master)], check=True)
+    with tempfile.TemporaryDirectory(prefix='lua-natic-icon-') as temporary:
+        iconset = Path(temporary) / 'Lua-natic.iconset'
+        iconset.mkdir()
+        for size in (16, 32, 128, 256, 512):
+            for density in (1, 2):
+                name = f'icon_{size}x{size}' + ('@2x' if density == 2 else '') + '.png'
+                pixels = str(size * density)
+                subprocess.run(['/usr/bin/sips', '-z', pixels, pixels, str(master),
+                                '--out', str(iconset / name)], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(['/usr/bin/iconutil', '-c', 'icns', str(iconset),
+                        '-o', str(destination / 'icon.icns')], check=True)
+
+
+def install_artwork(root, game, choice, target=None):
     source = root / 'assets' / 'branding'
     destination = game / 'portable_loader' / 'branding'
     destination.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source / 'logo.png', destination / 'logo.png')
     for extension in ('png', 'ico', 'icns'):
         shutil.copyfile(source / 'icons' / choice / f'icon.{extension}', destination / f'icon.{extension}')
+    if target in ('macos', 'ios'):
+        create_macos_icon(source / 'icons' / choice / 'icon.png', destination)
     shutil.copyfile(root / 'loader/portable_loader/branding.lua', game / 'portable_loader/branding.lua')
     shutil.copyfile(root / 'loader/portable_loader/settings.lua', game / 'portable_loader/settings.lua')
     shutil.copyfile(root / 'loader/portable_loader/music.lua', game / 'portable_loader/music.lua')
