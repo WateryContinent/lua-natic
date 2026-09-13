@@ -1,7 +1,6 @@
 # Publication allowlist: game files cannot be accidentally added normally.
 /*
 /mods/
-!/local_mods.py
 !/cache/
 /cache/*
 !/cache/mods/

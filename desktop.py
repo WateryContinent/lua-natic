@@ -12,7 +12,6 @@ import sys
 import tempfile
 import zipfile
 from branding import ICONS, choose_icon, install_artwork, set_windows_icon
-import local_mods
 
 
 NAMES = {'folder': 'Lua-natic.love', 'macos': 'Lua-natic.app', 'windows': 'Lua-natic', 'ios': 'Lua-natic-iOS'}
@@ -280,7 +279,7 @@ def main(api):
                   (' (required)' if entry['directory'] == 'Steamodded' else ''))
         return
     if args.scan_mods:
-        local_mods.choose(root / 'mods', api, create=not args.dry_run)
+        api.local_mod_choose(root / 'mods', api, create=not args.dry_run)
         return
     interactive = args.interactive or len(sys.argv) == 1 or (args.plain and not args.game)
     if interactive and not sys.stdin.isatty():
@@ -341,10 +340,10 @@ def main(api):
     selected = api.resolve_mods(selected, entries)
     local_selection = []
     if mods:
-        print('WARNING: ' + local_mods.WARNING)
+        print('WARNING: ' + api.LOCAL_MOD_WARNING)
         print('Using --mods-dir only; the local drop folder is not added to this build.')
     elif not args.no_local_mods:
-        local_selection = local_mods.choose(root / 'mods', api, reserved=selected,
+        local_selection = api.local_mod_choose(root / 'mods', api, reserved=selected,
                                             interactive=interactive, create=not args.dry_run)
     if args.download_mods == 'all':
         for entry in unavailable.values():
@@ -398,7 +397,7 @@ def main(api):
             api.copy_tree(mods, mod_output)
         else:
             records = api.install_downloads([e['directory'] for e in entries if e['directory'] in selected], mod_output)
-        local_records = local_mods.install(local_selection, mod_output, api)
+        local_records = api.local_mod_install(local_selection, mod_output, api)
         print('3/3 Installing Lua-natic and packaging...')
         changes = api.configure(game, args.identity, args.target)
         install_artwork(root, game, args.icon)
