@@ -12,6 +12,7 @@ import sys
 import tempfile
 import zipfile
 from branding import ICONS, choose_icon, install_artwork, set_windows_icon
+import local_mods
 
 
 NAMES = {'folder': 'Lua-natic.love', 'macos': 'Lua-natic.app', 'windows': 'Lua-natic', 'ios': 'Lua-natic-iOS'}
@@ -258,6 +259,8 @@ def main(api):
     parser.add_argument('--plain', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--list-mods', action='store_true')
+    parser.add_argument('--scan-mods', action='store_true', help='Scan the mods folder beside the installer, then exit.')
+    parser.add_argument('--no-local-mods', action='store_true', help='Do not include mods from the local drop folder.')
     parser.add_argument('--identity', default='BalatroNative')
     choices = parser.add_mutually_exclusive_group()
     choices.add_argument('--mods-dir')
@@ -275,6 +278,9 @@ def main(api):
         for entry in entries:
             print(f"{entry['directory']}: {entry.get('label', entry['directory'])}" +
                   (' (required)' if entry['directory'] == 'Steamodded' else ''))
+        return
+    if args.scan_mods:
+        local_mods.choose(root / 'mods', api, create=not args.dry_run)
         return
     interactive = args.interactive or len(sys.argv) == 1 or (args.plain and not args.game)
     if interactive and not sys.stdin.isatty():
@@ -333,6 +339,13 @@ def main(api):
     if interactive and not mods:
         selected = api.choose_mods(selected, entries, plain=args.plain)
     selected = api.resolve_mods(selected, entries)
+    local_selection = []
+    if mods:
+        print('WARNING: ' + local_mods.WARNING)
+        print('Using --mods-dir only; the local drop folder is not added to this build.')
+    elif not args.no_local_mods:
+        local_selection = local_mods.choose(root / 'mods', api, reserved=selected,
+                                            interactive=interactive, create=not args.dry_run)
     if args.download_mods == 'all':
         for entry in unavailable.values():
             print('Skipping ' + entry['directory'] + ': ' + entry['unavailable_reason'])
@@ -340,6 +353,8 @@ def main(api):
         args.icon = choose_icon(args.icon)
     print(f'\nGame:   {source.resolve()}\nOutput: {output}\nType:   {args.target}\nSaves:  {args.identity}')
     print('Mods:   ' + (str(mods) if mods else ', '.join(e['directory'] for e in entries if e['directory'] in selected)))
+    if local_selection:
+        print('Local:  ' + ', '.join(item['name'] for item in local_selection))
     print('The output will be created at exactly the path above.')
     if occupied:
         print(f'WARNING: All contents of {platform_dist} will be deleted only if you confirm below.')
@@ -383,11 +398,13 @@ def main(api):
             api.copy_tree(mods, mod_output)
         else:
             records = api.install_downloads([e['directory'] for e in entries if e['directory'] in selected], mod_output)
+        local_records = local_mods.install(local_selection, mod_output, api)
         print('3/3 Installing Lua-natic and packaging...')
         changes = api.configure(game, args.identity, args.target)
         install_artwork(root, game, args.icon)
         report = {'format': 1, 'loader_version': api.installer_version(), 'save_identity': args.identity,
                   'target': args.target, 'output': str(output), 'icon': args.icon, 'downloads': records,
+                  'local_mods': local_records,
                   'compatibility_changes': changes, 'contains_user_game_files': True}
         (game / 'lua-natic-install.json').write_text(json.dumps(report, indent=2) + '\n')
         result = package_game(game, temporary, args.target, root, args.icon)

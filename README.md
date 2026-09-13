@@ -57,7 +57,7 @@ You can create the **.app from the installer or build it from source in Xcode**.
 
 ### Installer (easiest)
 
-Run on a Mac; the game-free Mac runtime is bundled:
+Run on a Mac:
 
 ```sh
 python3 installer.py --game "/path/to/your/game" --target macos --download-mods core
