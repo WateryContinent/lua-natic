@@ -79,6 +79,7 @@ local function install_mobile_controls()
     if not activate_mobile() then return end
     G.CONTROLLER:set_HID_flags('touch')
     local drag_targets=require('portable_loader.drag_targets').install()
+    require('portable_loader.tap_inspect').install()
 
     local function shop_card(card)
         return G.shop_jokers and card.area==G.shop_jokers
