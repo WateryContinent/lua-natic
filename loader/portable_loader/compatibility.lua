@@ -72,6 +72,7 @@ local function activate_mobile()
     G.F_MOBILE_UI=true
     G.F_QUIT_BUTTON=false
     G.F_VIDEO_SETTINGS=false
+    G.F_DISCORD=false
     return true
 end
 
