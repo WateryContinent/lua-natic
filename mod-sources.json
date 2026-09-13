@@ -1,15 +1,14 @@
 {
   "core": [
-    {"directory": "Steamodded", "repository": "Steamodded/smods", "ref": "1.0.0-beta-0827c"},
-    {"directory": "Cryptid", "repository": "SpectralPack/Cryptid", "ref": "v0.5.12a"},
-    {"directory": "Talisman", "repository": "SpectralPack/Talisman", "ref": "v2.5"}
+    {"directory": "Steamodded", "description": "Mod framework and in-game mod settings. Required by many content mods.", "repository": "Steamodded/smods", "ref": "1.0.0-beta-0827c"},
+    {"directory": "Cryptid", "description": "A large collection of deliberately unbalanced cards and mechanics.", "repository": "SpectralPack/Cryptid", "ref": "v0.5.12a", "requires": ["Steamodded", "Talisman"]},
+    {"directory": "Talisman", "description": "Big-number support for scores beyond the normal numerical limits.", "repository": "SpectralPack/Talisman", "ref": "v2.5"}
   ],
   "extras": [
-    {"directory": "JokerDisplay", "repository": "nh6574/JokerDisplay", "ref": "v1.9.1"},
-    {"directory": "Saturn", "repository": "OceanRamen/Saturn", "ref": "alpha-0.2.2-E-qf3"},
-    {"directory": "HandyBalatro", "repository": "SleepyG11/HandyBalatro", "ref": "v1.5.1p"},
-    {"directory": "MikasBalatro", "repository": "MikaSchoenmakers/MikasBalatro", "ref": "496ed36cd8c14e31dcee0279b29afc2dd3a7f7fc"},
-    {"directory": "CardSleeves", "repository": "larswijn/CardSleeves", "ref": "v1.9.4"},
-    {"directory": "RegularShowDeck", "repository": "Sesebasti/BalatroDeckSkins", "tree": "309311d1f6592693a90d4855281b2fe045fa1eb6"}
+    {"directory": "JokerDisplay", "label": "Joker Display", "description": "Shows useful information beneath your Jokers.", "repository": "nh6574/JokerDisplay", "ref": "v1.9.1"},
+    {"directory": "Saturn", "description": "Quality-of-life changes for Balatro.", "repository": "OceanRamen/Saturn", "ref": "alpha-0.2.2-E-qf3"},
+    {"directory": "HandyBalatro", "label": "Handy Mod", "description": "Extra controls, shortcuts, and configurable key bindings.", "repository": "SleepyG11/HandyBalatro", "ref": "v1.5.1p"},
+    {"directory": "CardSleeves", "description": "Sleeves that add modifiers to your decks.", "repository": "larswijn/CardSleeves", "ref": "v1.9.4", "requires": ["Steamodded"]},
+    {"directory": "RegularShowDeck", "label": "Regular Show Deck", "description": "Regular Show artwork for your playing cards.", "repository": "Sesebasti/BalatroDeckSkins", "tree": "309311d1f6592693a90d4855281b2fe045fa1eb6", "requires": ["Steamodded"]}
   ]
 }

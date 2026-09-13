@@ -1,4 +1,4 @@
--- Game source is supplied locally by the user, never shipped in this repo.
+-- Game source is supplied locally by the user
 local runtime = require('portable_loader.runtime').install()
 local source = assert(love.filesystem.read('portable_loader/base_main.lua'))
 local chunk, message = runtime.compile(source, '@main.lua')

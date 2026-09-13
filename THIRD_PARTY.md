@@ -14,7 +14,6 @@ Optional mods download from their original projects:
 - [JokerDisplay](https://github.com/nh6574/JokerDisplay)
 - [Saturn](https://github.com/OceanRamen/Saturn)
 - [Handy](https://github.com/SleepyG11/HandyBalatro)
-- [Mika's collection](https://github.com/MikaSchoenmakers/MikasBalatro)
 - [CardSleeves](https://github.com/larswijn/CardSleeves)
 - [Regular Show Deck](https://github.com/Sesebasti/BalatroDeckSkins): art by rynagon, code by NyxForKicks.
 
@@ -24,3 +23,11 @@ local downloads. Mods run code, so only install ones you trust.
 Bring your own legitimately obtained game. No game files, mods, console
 binaries, or Nintendo SDK files are bundled here. Don't redistribute the
 installer's output. This project isn't affiliated with the game or platform owners.
+
+## Bundled LOVE runtimes and Apple source
+
+The Windows and macOS runtime archives are unmodified LOVE 11.5 release downloads. Their full bundled license notices are preserved inside each archive and copied into packaged apps. They are not covered solely by Lua-natic's license.
+
+`platforms/apple/love` contains LOVE 11.5 engine source with Lua-natic Apple lifecycle/project changes. See its `license.txt` and upstream source notices. Setup fetches SDL 2.28.5 and love-apple-dependencies 11.5 with their original licenses. Game files are not included.
+
+Sources and binary release provenance: [LOVE 11.5](https://github.com/love2d/love/releases/tag/11.5), [LOVE source](https://github.com/love2d/love/tree/11.5), [Apple dependencies](https://github.com/love2d/love-apple-dependencies/tree/11.5), [SDL source](https://github.com/libsdl-org/SDL/tree/release-2.28.5).

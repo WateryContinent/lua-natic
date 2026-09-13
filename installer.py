@@ -9,11 +9,16 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 import zipfile
@@ -25,6 +30,10 @@ GAME_DIRS = {"engine", "functions", "localization", "resources"}
 NATIVE_SUFFIXES = {".dll", ".dylib", ".so", ".exe", ".nro", ".nsp", ".xci"}
 MAX_DOWNLOAD = 128 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
+
+
+def installer_version():
+    return (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 
 def ignored(name):
@@ -128,12 +137,38 @@ def copy_game(source, stage):
 
 
 def download(url):
-    request = Request(url, headers={"User-Agent": "lua-natic-installer"})
-    with urlopen(request, timeout=60) as response:
-        data = response.read(MAX_DOWNLOAD + 1)
-    if len(data) > MAX_DOWNLOAD:
-        raise ValueError("Download exceeds the 128 MiB limit")
-    return data
+    for attempt in range(3):
+        try:
+            request = Request(url, headers={"User-Agent": "lua-natic-installer"})
+            with urlopen(request, timeout=60) as response:
+                length = response.headers.get("Content-Length", "")
+                expected = int(length) if length.isdecimal() else None
+                if expected is not None and expected > MAX_DOWNLOAD:
+                    raise ValueError("Download exceeds the 128 MiB limit")
+                chunks, received, last_update = [], 0, 0.0
+                while True:
+                    chunk = response.read(min(256 * 1024, MAX_DOWNLOAD + 1 - received))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    received += len(chunk)
+                    if received > MAX_DOWNLOAD:
+                        raise ValueError("Download exceeds the 128 MiB limit")
+                    if sys.stdout.isatty() and time.monotonic() - last_update > 0.2:
+                        total = f" / {expected / 1048576:.1f} MiB" if expected else " MiB"
+                        print(f"\r  Downloading {received / 1048576:.1f}" + total + "    ", end="", flush=True)
+                        last_update = time.monotonic()
+                if sys.stdout.isatty():
+                    print()
+                if expected is not None and received != expected:
+                    raise URLError("Download ended early")
+                return b"".join(chunks)
+        except (URLError, TimeoutError, ConnectionError) as error:
+            retryable = not isinstance(error, HTTPError) or error.code in {408, 429, 500, 502, 503, 504}
+            if not retryable or attempt == 2:
+                raise OSError("Download failed. Check your connection or GitHub's rate limit and try again: " + str(error)) from error
+            print(f"\n  Connection interrupted; retrying ({attempt + 2}/3)...", flush=True)
+            time.sleep(attempt + 1)
 
 
 def unpack_mod(data, destination):
@@ -164,13 +199,19 @@ def unpack_mod(data, destination):
 
 def install_downloads(selection, mods_dir):
     registry = json.loads((ROOT / "mod-sources.json").read_text(encoding="utf-8"))
-    entries = registry["core"] + (registry["extras"] if selection == "all" else [])
+    available = registry["core"] + registry["extras"]
+    if isinstance(selection, str):
+        selection = [item["directory"] for item in (
+            available if selection == "all" else registry["core"]
+        )]
+    selected = resolve_mods(selection, available)
+    entries = [item for item in available if item["directory"] in selected]
     records = []
-    for item in entries:
+    for position, item in enumerate(entries, 1):
         destination = mods_dir / item["directory"]
         destination.mkdir()
         repo = item["repository"]
-        print("Downloading " + item["directory"], flush=True)
+        print(f"  [{position}/{len(entries)}] " + item.get("label", item["directory"]), flush=True)
         record = dict(item)
         if "tree" in item:
             url = "https://api.github.com/repos/" + repo + "/git/trees/" + item["tree"] + "?recursive=1"
@@ -249,6 +290,7 @@ def configure(stage, identity):
     report = []
     loader = stage / "portable_loader"
     loader.mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "VERSION", loader / "version.txt")
     shutil.copyfile(stage / "main.lua", loader / "base_main.lua")
     report.append({"file": "portable_loader/base_main.lua", "https_imports_guarded": protect_imports(loader / "base_main.lua", "https")})
     http = stage / "engine" / "http_manager.lua"
@@ -296,63 +338,338 @@ def configure(stage, identity):
     return report
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--game", required=True, type=Path, help="Your game directory, .love archive, or macOS .app")
-    parser.add_argument("--output", type=Path, default=ROOT / "dist" / "Balatro.love")
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--mods-dir", type=Path, help="Copy your own mods, without downloading")
-    group.add_argument("--download-mods", choices=("core", "all"), help="Opt in to downloads from listed upstream repositories")
-    parser.add_argument("--identity", default="BalatroNative", help="Separate LOVE save identity")
-    args = parser.parse_args()
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.identity):
-        parser.error("Identity must be 1-64 letters, digits, underscores or hyphens")
+def resolve_mods(selection, entries):
+    registry = {item["directory"]: item for item in entries}
+    selected = set(selection) | {"Steamodded"}
+    pending = list(selected)
+    while pending:
+        name = pending.pop()
+        if name not in registry:
+            raise ValueError("Unknown mod: " + name)
+        for dependency in registry[name].get("requires", []):
+            if dependency not in selected:
+                selected.add(dependency)
+                pending.append(dependency)
+    return selected
+
+
+def choose_mods_plain(initial, entries):
+    selected = resolve_mods(initial, entries)
+    while True:
+        print("\nLua-natic setup\n")
+        print("    [x] Lua-natic loader (required)")
+        for number, item in enumerate(entries, 1):
+            name = item["directory"]
+            label = item.get("label", name)
+            if name == "Steamodded":
+                label += " (required)"
+            mark = "x" if name in selected else " "
+            print(f" {number:2}. [{mark}] {label}")
+        print("\nEnter a number to tick/untick. Dependencies are selected automatically.")
+        print("a = all | n = no mods | c = continue | q = cancel")
+        choice = input("> ").strip().lower()
+        if choice == "q":
+            raise SystemExit(0)
+        if choice == "c":
+            return [item["directory"] for item in entries if item["directory"] in selected]
+        if choice == "a":
+            selected = resolve_mods([item["directory"] for item in entries], entries)
+            continue
+        if choice == "n":
+            selected = {"Steamodded"}
+            continue
+        if not choice.isdecimal() or not 1 <= int(choice) <= len(entries):
+            print("Choose one of the numbers shown, or a/n/c/q.")
+            continue
+        name = entries[int(choice) - 1]["directory"]
+        if name == "Steamodded":
+            print("Steamodded is required by Lua-natic and cannot be unticked.")
+            continue
+        if name in selected:
+            remaining = selected - {name}
+            dependents = [other for other in sorted(remaining)
+                          if name in resolve_mods([other], entries)]
+            if dependents:
+                print("Required by " + ", ".join(dependents) + "; untick those first.")
+            else:
+                selected = remaining
+        else:
+            previous = selected.copy()
+            selected = resolve_mods(selected | {name}, entries)
+            added = selected - previous - {name}
+            if added:
+                print("Also selected: " + ", ".join(sorted(added)))
+
+
+def terminal_keys_available():
+    if not sys.stdin.isatty() or not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            kernel = ctypes.windll.kernel32
+            handle = kernel.GetStdHandle(-11)
+            mode = ctypes.c_ulong()
+            return bool(kernel.GetConsoleMode(handle, ctypes.byref(mode))
+                        and kernel.SetConsoleMode(handle, mode.value | 4))
+        except (ImportError, AttributeError, OSError):
+            return False
+    try:
+        import termios
+        termios.tcgetattr(sys.stdin.fileno())
+        return True
+    except (ImportError, OSError, ValueError):
+        return False
+
+
+def read_menu_key():
+    if os.name == "nt":
+        import msvcrt
+        key = msvcrt.getwch()
+        if key in {"\x00", "\xe0"}:
+            return {"H": "up", "P": "down"}.get(msvcrt.getwch(), "")
+        if key == "\x03":
+            raise KeyboardInterrupt
+        return key.lower()
+    import select
+    import termios
+    import tty
+    fd = sys.stdin.fileno()
+    previous = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        key = os.read(fd, 1).decode("utf-8", errors="ignore")
+        if key == "\x1b":
+            sequence = b""
+            for _ in range(2):
+                if select.select([fd], [], [], 0.08)[0]:
+                    sequence += os.read(fd, 1)
+            return {b"[A": "up", b"[B": "down", b"OA": "up", b"OB": "down"}.get(sequence, "")
+        return key.lower()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, previous)
+
+
+def choose_mods(initial, entries, plain=False):
+    if plain or not terminal_keys_available():
+        return choose_mods_plain(initial, entries)
+    selected = resolve_mods(initial, entries)
+    current, notice = 0, ""
+    width = max(40, min(90, shutil.get_terminal_size((80, 24)).columns - 2))
+    print("\033[?1049h\033[?25l", end="", flush=True)
+    try:
+        while True:
+            print("\033[H\033[2J", end="")
+            print("LUA-NATIC " + installer_version() + "  /  3. Choose mods\n" + "-" * width)
+            print("    [x] Lua-natic loader (always included)\n")
+            for index, item in enumerate(entries):
+                mark = "x" if item["directory"] in selected else " "
+                pointer = ">" if index == current else " "
+                label = item.get("label", item["directory"])
+                if item["directory"] == "Steamodded":
+                    label += " (required)"
+                print(f" {pointer} [{mark}] {label}")
+            item = entries[current]
+            print("\n" + textwrap.fill(item.get("description", item.get("label", item["directory"])), width))
+            print("Requires: " + (", ".join(item.get("requires", [])) or "Lua-natic"))
+            print(f"\n{len(selected)} mods selected. Downloads begin only after confirmation.")
+            print("Up/Down: move | Space: tick | Enter: continue")
+            print("A: all | N: none | R: core preset | Q: cancel")
+            print(textwrap.fill(notice, width), flush=True)
+            key = read_menu_key()
+            notice = ""
+            if key in {"up", "k"}:
+                current = (current - 1) % len(entries)
+            elif key in {"down", "j"}:
+                current = (current + 1) % len(entries)
+            elif key in {"\r", "\n", "c"}:
+                return [item["directory"] for item in entries if item["directory"] in selected]
+            elif key == "q":
+                raise SystemExit(0)
+            elif key == "a":
+                selected = resolve_mods([item["directory"] for item in entries], entries)
+            elif key == "n":
+                selected = {"Steamodded"}
+            elif key == "r":
+                selected = resolve_mods([item["directory"] for item in entries
+                                         if item["directory"] in {"Steamodded", "Cryptid", "Talisman"}], entries)
+            elif key == " ":
+                name = entries[current]["directory"]
+                if name == "Steamodded":
+                    notice = "Steamodded is required by Lua-natic and cannot be unticked."
+                    continue
+                if name in selected:
+                    others = selected - {name}
+                    dependents = [other for other in sorted(others)
+                                  if name in resolve_mods([other], entries)]
+                    if dependents:
+                        notice = "Untick " + ", ".join(dependents) + " first; they need " + name + "."
+                    else:
+                        selected = others
+                else:
+                    added = resolve_mods(selected | {name}, entries) - selected - {name}
+                    selected = resolve_mods(selected | {name}, entries)
+                    if added:
+                        notice = "Also selected: " + ", ".join(sorted(added))
+    finally:
+        print("\033[?25h\033[?1049l", end="", flush=True)
+
+
+def prompt_path(label, default=None):
+    suffix = f" [{default}]" if default else ""
+    raw = input(label + suffix + ": ").strip()
+    if not raw:
+        if default is None:
+            raise ValueError("Please enter a path")
+        return Path(default)
+    if os.name != "nt" and (raw.startswith(("'", '"')) or "\\ " in raw):
+        try:
+            parts = shlex.split(raw)
+            if len(parts) == 1:
+                raw = parts[0]
+        except ValueError:
+            raise ValueError("The path has an unmatched quote") from None
+    else:
+        raw = raw.strip("\"'")
+    return Path(os.path.expandvars(raw)).expanduser()
+
+
+def validate_game_path(source):
+    actual = source
+    if source.is_dir() and source.suffix.lower() == ".app":
+        actual = source / "Contents" / "Resources" / "Balatro.love"
+    if actual.is_dir():
+        missing = [name for name in ("main.lua", "game.lua", "conf.lua")
+                   if not (actual / name).is_file()]
+        missing += [name + "/" for name in sorted(GAME_DIRS)
+                    if not (actual / name).is_dir()]
+        if missing:
+            raise ValueError("Not a complete game folder; missing " + ", ".join(missing))
+    elif not actual.is_file() or not zipfile.is_zipfile(actual):
+        raise ValueError("Choose an existing game folder, ZIP-compatible .love archive, or macOS .app")
+
+
+def require_local_steamodded(source):
+    if not source.is_dir():
+        raise ValueError("--mods-dir must be an existing directory")
+    required = ("core.lua", "logging.lua", "index.lua", "utils.lua")
+    if not any(mod.is_dir() and not ignored(mod.name)
+               and all((mod / "src" / name).is_file() for name in required)
+               for mod in source.iterdir()):
+        raise ValueError("Your local Mods folder must include Steamodded. Add it there, or omit --mods-dir to download it.")
+
+
+def validate_paths(args):
     source = args.game.expanduser().resolve()
     output = args.output.expanduser().resolve()
+    validate_game_path(source)
     if output.exists() or args.output.expanduser().is_symlink():
-        parser.error("Output already exists; choose a new directory")
+        raise ValueError("Output already exists; choose a new folder name")
     if output == source or source in output.parents or output in source.parents:
-        parser.error("Input and output must not overlap")
+        raise ValueError("Input and output must not overlap")
     if output == ROOT or (ROOT in output.parents and ROOT / "dist" not in output.parents):
-        parser.error("Repository-local output must be inside ignored dist/")
+        raise ValueError("Repository-local output must be inside ignored dist/")
+    for parent in output.parents:
+        if parent.exists():
+            if not parent.is_dir():
+                raise ValueError("Output parent is not a folder: " + str(parent))
+            break
+    mods_source = None
     if args.mods_dir:
         mods_source = args.mods_dir.expanduser().resolve()
-        if not mods_source.is_dir():
-            parser.error("--mods-dir must be an existing directory")
+        require_local_steamodded(mods_source)
         if output == mods_source or mods_source in output.parents or output in mods_source.parents:
-            parser.error("Mods input and output must not overlap")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".lua-natic-", dir=output.parent) as temporary:
-        stage = Path(temporary) / "game"
-        stage.mkdir()
-        copy_game(source, stage)
-        if not all((stage / name).is_file() for name in ("main.lua", "conf.lua", "game.lua")):
-            raise ValueError("Input did not provide the required game files")
-        if not all((stage / name).is_dir() for name in GAME_DIRS):
-            raise ValueError("Input is missing game resource/code directories")
-        mods = stage / "mods"
-        mods.mkdir()
-        records = []
-        if args.mods_dir:
-            copy_tree(mods_source, mods)
-        elif args.download_mods:
-            records = install_downloads(args.download_mods, mods)
-        changes = configure(stage, args.identity)
-        (stage / "lua-natic-install.json").write_text(json.dumps({
-            "format": 1, "save_identity": args.identity, "downloads": records,
-            "compatibility_changes": changes, "contains_user_game_files": True,
-        }, indent=2) + "\n", encoding="utf-8")
-        if output.exists():
-            raise ValueError("Output appeared during setup; refusing to replace it")
-        os.rename(stage, output)
-    print("Prepared: " + str(output))
-    print("Contains your game files: do not publish this output.")
-    print("No game launched. Steam/platform initialization was not modified.")
+            raise ValueError("Mods input and output must not overlap")
+    return source, output, mods_source
+
+
+def planned_mods(args):
+    registry = json.loads((ROOT / "mod-sources.json").read_text(encoding="utf-8"))
+    entries = registry["core"] + registry["extras"]
+    names = args.select_mods or []
+    if args.download_mods:
+        names = [item["directory"] for item in (entries if args.download_mods == "all" else registry["core"])]
+    chosen = resolve_mods(names, entries)
+    return [item for item in entries if item["directory"] in chosen]
+
+
+def print_plan(args):
+    print("\n4. Review\n" + "-" * 48)
+    print("Game:    " + str(args.game.expanduser().resolve()))
+    print("Output:  " + str(args.output.expanduser().resolve()))
+    print("Saves:   " + args.identity + " (existing saves are not copied or deleted)")
+    print("Loader:  Lua-natic " + installer_version() + " (required)")
+    if args.mods_dir:
+        print("Mods:    local folder " + str(args.mods_dir))
+    else:
+        entries = planned_mods(args)
+        print("Mods:    " + (", ".join(item.get("label", item["directory"]) for item in entries) or "none"))
+    command = [sys.executable, str(ROOT / "installer.py"), "--game", str(args.game.expanduser().resolve()),
+               "--output", str(args.output.expanduser().resolve()), "--identity", args.identity]
+    if args.mods_dir:
+        command += ["--mods-dir", str(args.mods_dir.expanduser().resolve())]
+    else:
+        names = [item["directory"] for item in planned_mods(args)]
+        if names:
+            command += ["--select-mods"] + names
+    print("\nSame setup without the menu:")
+    print(subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command))
+    print("\nYour original stays untouched. Do not publish the generated game folder.")
+
+
+def interactive_setup(args):
+    if args.mods_dir:
+        require_local_steamodded(args.mods_dir.expanduser().resolve())
+    print("\nLUA-NATIC " + installer_version() + "\nA fresh modded copy. Your original stays yours.")
+    print("\n1. Choose your game\nPaste a path, or drag the game folder into this terminal.")
+    while True:
+        try:
+            args.game = prompt_path("Game folder, .love archive, or .app", args.game)
+            validate_game_path(args.game.expanduser().resolve())
+            break
+        except ValueError as error:
+            print("  " + str(error))
+    print("\n2. Choose an output folder\nUse a new folder; existing folders are never overwritten.")
+    while True:
+        try:
+            args.output = prompt_path("Output", args.output)
+            validate_paths(args)
+            break
+        except ValueError as error:
+            if args.mods_dir and not args.mods_dir.expanduser().is_dir():
+                raise
+            print("  " + str(error))
+    if args.mods_dir:
+        print("Lua-natic is required. Using local mods from: " + str(args.mods_dir))
+    else:
+        registry = json.loads((ROOT / "mod-sources.json").read_text(encoding="utf-8"))
+        entries = registry["core"] + registry["extras"]
+        initial = args.select_mods
+        if initial is None:
+            initial = [item["directory"] for item in (
+                entries if args.download_mods == "all" else registry["core"]
+            )]
+        args.select_mods = choose_mods(initial, entries, plain=args.plain)
+        args.download_mods = None
+    print_plan(args)
+    if args.dry_run:
+        return
+    if input("Create this game folder? [y/N]: ").strip().lower() not in {"y", "yes"}:
+        print("Cancelled. No files changed.")
+        raise SystemExit(0)
+
+
+def main():
+    from desktop import main as desktop_main
+    return desktop_main(sys.modules[__name__])
 
 
 if __name__ == "__main__":
     try:
         main()
+    except (KeyboardInterrupt, EOFError):
+        print("\nSetup cancelled.", file=sys.stderr)
+        sys.exit(130)
     except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile) as error:
         print("Setup failed: " + str(error), file=sys.stderr)
         sys.exit(1)

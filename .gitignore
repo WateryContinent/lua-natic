@@ -3,6 +3,7 @@
 !/.gitignore
 !/README.md
 !/LICENSE
+!/VERSION
 !/THIRD_PARTY.md
 !/installer.py
 !/mod-sources.json
@@ -45,3 +46,28 @@ __pycache__/
 *.dylib
 *.so
 base_main.lua
+
+# Redistributable runtimes and Apple engine source only.
+!/desktop.py
+!/runtimes/
+/runtimes/*
+!/runtimes/README.md
+!/runtimes/love-11.5-win64.zip
+!/runtimes/love-11.5-macos.zip
+!/platforms/
+/platforms/*
+!/platforms/apple/
+!/platforms/apple/**
+/platforms/apple/downloads/
+/platforms/apple/apple-dependencies/
+/platforms/apple/SDL/
+/platforms/apple/build/
+/platforms/apple/game/*
+!/platforms/apple/game/main.lua
+/platforms/apple/love/platform/xcode/ios/libraries
+/platforms/apple/love/platform/xcode/macosx/Frameworks
+**/xcuserdata/
+**/._*
+**/.DS_Store
+**/__MACOSX/
+**/*.log
