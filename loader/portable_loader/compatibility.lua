@@ -138,6 +138,7 @@ local function install_mobile_controls()
         return result
     end
     require('portable_loader.touch_input').install()
+    require('portable_loader.banner_touch').install()
 end
 
 
