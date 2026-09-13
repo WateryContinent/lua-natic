@@ -49,6 +49,13 @@ base_main.lua
 
 # Redistributable runtimes and Apple engine source only.
 !/desktop.py
+!/branding.py
+!/loader/portable_loader/branding.lua
+!/loader/portable_loader/settings.lua
+!/loader/portable_loader/save_profiles.lua
+!/assets/
+!/assets/branding/
+!/assets/branding/**
 !/runtimes/
 /runtimes/*
 !/runtimes/README.md

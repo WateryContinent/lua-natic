@@ -31,3 +31,7 @@ The Windows and macOS runtime archives are unmodified LOVE 11.5 release download
 `platforms/apple/love` contains LOVE 11.5 engine source with Lua-natic Apple lifecycle/project changes. See its `license.txt` and upstream source notices. Setup fetches SDL 2.28.5 and love-apple-dependencies 11.5 with their original licenses. Game files are not included.
 
 Sources and binary release provenance: [LOVE 11.5](https://github.com/love2d/love/releases/tag/11.5), [LOVE source](https://github.com/love2d/love/tree/11.5), [Apple dependencies](https://github.com/love2d/love-apple-dependencies/tree/11.5), [SDL source](https://github.com/libsdl-org/SDL/tree/release-2.28.5).
+
+## Supplied branding artwork
+
+`assets/branding` and the `LuaNatic*` Xcode icon sets contain the title logo and five game/mod-inspired icon designs supplied by the project owner. These are not LOVE's stock artwork and are not covered by Lua-natic's code license; underlying artwork rights remain with their respective owners.

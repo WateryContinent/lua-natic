@@ -10,9 +10,10 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from branding import ICONS, choose_icon, install_artwork, set_windows_icon
 
 
-NAMES = {'folder': 'Balatro.love', 'macos': 'Lua-natic.app', 'windows': 'Lua-natic'}
+NAMES = {'folder': 'Lua-natic.love', 'macos': 'Lua-natic.app', 'windows': 'Lua-natic'}
 
 
 def path_value(value):
@@ -32,6 +33,8 @@ def destination(args, root):
         if output.is_dir() and output.suffix.lower() not in ('.app', '.love'):
             print(f'Using this folder as the destination: {output}')
             return output / NAMES[args.target]
+        if args.target == 'macos':
+            return output.parent / NAMES['macos']
         return output
     return root / 'dist' / NAMES[args.target]
 
@@ -40,8 +43,8 @@ def check_output(output, source, mods, root, target):
     output = output.resolve()
     if output.exists() or output.is_symlink():
         raise ValueError(f'Already exists: {output}\nChoose another name; existing files will not be replaced.')
-    if target == 'macos' and output.suffix.lower() != '.app':
-        raise ValueError('The Mac output name must end in .app.')
+    if target == 'macos' and output.name != NAMES['macos']:
+        raise ValueError('The Mac application is always named Lua-natic.app. Choose its destination folder instead.')
     for input_path in (source, mods):
         if input_path is None:
             continue
@@ -91,6 +94,7 @@ def package_game(game, temporary, target, root):
         engine = result / 'love.exe'
         if not engine.is_file():
             raise ValueError('Windows runtime archive is missing love.exe.')
+        set_windows_icon(engine, game / 'portable_loader/branding/icon.ico')
         with (result / 'Lua-natic.exe').open('wb') as dest:
             for source in (engine, archive):
                 with source.open('rb') as stream:
@@ -107,11 +111,14 @@ def package_game(game, temporary, target, root):
     app = apps[0]
     resources = app / 'Contents' / 'Resources'
     shutil.copyfile(archive, resources / 'game.love')
+    shutil.copyfile(game / 'portable_loader/branding/icon.icns', resources / 'Lua-natic.icns')
     plist_path = app / 'Contents' / 'Info.plist'
     with plist_path.open('rb') as stream:
         settings = plistlib.load(stream)
     settings.update(CFBundleName='Lua-natic', CFBundleDisplayName='Lua-natic',
                     CFBundleIdentifier='org.lua-natic.game', NSHighResolutionCapable=True)
+    settings['CFBundleIconFile'] = 'Lua-natic.icns'
+    settings.pop('CFBundleIconName', None)
     with plist_path.open('wb') as stream:
         plistlib.dump(settings, stream)
     subprocess.run(['/usr/bin/codesign', '--force', '--deep', '--sign', '-', str(app)], check=True)
@@ -122,9 +129,10 @@ def main(api):
     parser = argparse.ArgumentParser(description='Create a Lua-natic game folder, Mac app, or Windows app.')
     parser.add_argument('--version', action='version', version=api.installer_version())
     parser.add_argument('--target', choices=NAMES, default='folder')
+    parser.add_argument('--icon', choices=ICONS, default='cryptid-1', help='App icon (default: cryptid-1).')
     parser.add_argument('--game')
     location = parser.add_mutually_exclusive_group()
-    location.add_argument('--output', help='Exact new output path; an existing ordinary folder is treated as a destination.')
+    location.add_argument('--output', help='New output path; Mac app names are fixed to Lua-natic.app. An existing ordinary folder is treated as a destination.')
     location.add_argument('--destination', help='Parent folder in which to create the output.')
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--plain', action='store_true')
@@ -141,8 +149,8 @@ def main(api):
     entries = catalog['core'] + catalog['extras']
     if args.list_mods:
         for entry in entries:
-            print(f"{entry['name']}: {entry.get('label', entry['name'])}" +
-                  (' (required)' if entry['name'] == 'Steamodded' else ''))
+            print(f"{entry['directory']}: {entry.get('label', entry['directory'])}" +
+                  (' (required)' if entry['directory'] == 'Steamodded' else ''))
         return
     interactive = args.interactive or len(sys.argv) == 1 or (args.plain and not args.game)
     if interactive and not sys.stdin.isatty():
@@ -182,9 +190,8 @@ def main(api):
         while True:
             try:
                 parent = api.prompt_path('Destination folder', output.parent)
-                name = input(f'Output name [{NAMES[args.target]}]: ').strip() or NAMES[args.target]
-                if Path(name).name != name or name in ('.', '..') or '\\' in name:
-                    raise ValueError('Enter just a name here, not a path. Set the folder in the previous prompt.')
+                name = NAMES[args.target]
+                print(f'Output name: {name}')
                 output = check_output(path_value(parent) / name, source, mods, root, args.target)
                 break
             except (OSError, ValueError) as error:
@@ -193,15 +200,18 @@ def main(api):
         output = check_output(output, source, mods, root, args.target)
     if not api.re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.identity):
         raise ValueError('Save identity must use 1-64 letters, digits, underscores, or hyphens.')
-    selected = args.select_mods or ([e['name'] for e in entries] if args.download_mods == 'all'
-                                  else [e['name'] for e in catalog['core']] if args.download_mods == 'core' or interactive
+    selected = args.select_mods or ([e['directory'] for e in entries] if args.download_mods == 'all'
+                                  else [e['directory'] for e in catalog['core']] if args.download_mods == 'core' or interactive
                                   else ['Steamodded'])
     if interactive and not mods:
         selected = api.choose_mods(selected, entries, plain=args.plain)
     selected = api.resolve_mods(selected, entries)
+    if interactive and not any(value == '--icon' or value.startswith('--icon=') for value in sys.argv):
+        args.icon = choose_icon(args.icon)
     print(f'\nGame:   {source.resolve()}\nOutput: {output}\nType:   {args.target}\nSaves:  {args.identity}')
-    print('Mods:   ' + (str(mods) if mods else ', '.join(e['name'] for e in entries if e['name'] in selected)))
+    print('Mods:   ' + (str(mods) if mods else ', '.join(e['directory'] for e in entries if e['directory'] in selected)))
     print('The output will be created at exactly the path above. Nothing existing will be replaced.')
+    print('Icon:   ' + ICONS[args.icon][0])
     if args.dry_run:
         print('Preview only; no output or downloads created.')
         return
@@ -225,11 +235,12 @@ def main(api):
         if mods:
             api.copy_tree(mods, mod_output)
         else:
-            records = api.install_downloads([e['name'] for e in entries if e['name'] in selected], mod_output)
+            records = api.install_downloads([e['directory'] for e in entries if e['directory'] in selected], mod_output)
         print('3/3 Installing Lua-natic and packaging...')
         changes = api.configure(game, args.identity)
+        install_artwork(root, game, args.icon)
         report = {'format': 1, 'loader_version': api.installer_version(), 'save_identity': args.identity,
-                  'target': args.target, 'output': str(output), 'downloads': records,
+                  'target': args.target, 'output': str(output), 'icon': args.icon, 'downloads': records,
                   'compatibility_changes': changes, 'contains_user_game_files': True}
         (game / 'lua-natic-install.json').write_text(json.dumps(report, indent=2) + '\n')
         result = package_game(game, temporary, args.target, root)
@@ -239,4 +250,3 @@ def main(api):
     print(f'\nCreated: {output}')
     if args.target == 'windows':
         print(f'Launch:  {output / "Lua-natic.exe"}\nKeep the DLLs beside the executable.')
-    print('This output contains your game. Keep it out of GitHub. No game was launched.')

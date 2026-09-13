@@ -8,6 +8,15 @@ const write = (p, data) => { fs.writeFileSync(p, JSON.stringify(data)); execFile
 const file = path.join(projectDir, 'love.xcodeproj/project.pbxproj');
 const project = read(file);
 const objects = project.objects;
+for (const app of Object.values(objects)) {
+    if (app.isa !== 'PBXNativeTarget' || !['love-macosx', 'love-ios'].includes(app.name)) continue;
+    for (const config of objects[app.buildConfigurationList].buildConfigurations) {
+        const settings = objects[config].buildSettings;
+        if ([undefined, 'iOS AppIcon', 'OS X AppIcon'].includes(settings.ASSETCATALOG_COMPILER_APPICON_NAME)) {
+            settings.ASSETCATALOG_COMPILER_APPICON_NAME = 'LuaNaticCryptid1';
+        }
+    }
+}
 const [id, target] = Object.entries(objects).find(([, o]) => o.isa === 'PBXNativeTarget' && o.name === 'love-macosx');
 for (const config of objects[target.buildConfigurationList].buildConfigurations) {
     const settings = objects[config].buildSettings;

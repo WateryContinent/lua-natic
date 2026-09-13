@@ -4,6 +4,10 @@ function M.install(is_thread)
     if installed then return installed end
     if not love.filesystem then require('love.filesystem') end
     local fs=love.filesystem
+    local profiles
+    if not is_thread and fs.getInfo('portable_loader/save_profiles.lua', 'file') then
+        profiles=require('portable_loader.save_profiles').select(fs)
+    end
     local original={read=fs.read,load=fs.load,getDirectoryItems=fs.getDirectoryItems,newThread=love.thread and love.thread.newThread,loadstring=loadstring,load=load}
     -- AppleDouble sidecars retain the original extension, so asset scanners
     -- otherwise mistake ._*.fs / ._*.ogg / ._*.png for actual game resources.
@@ -19,10 +23,12 @@ function M.install(is_thread)
         return visible
     end
     local raw_compile=loadstring or load
+    local clock=love.timer and love.timer.getTime or os.clock
+    local started=clock()
+    fs.createDirectory('portable_loader')
     local function log(message)
-        message='[Lua-natic] '..tostring(message)
+        message=('[Lua-natic +%.3fs] '):format(clock()-started)..tostring(message)
         print(message)
-        fs.createDirectory('portable_loader')
         fs.append(is_thread and 'portable_loader/threads.log' or 'portable_loader/loader.log',message..'\n')
     end
     if not is_thread then fs.createDirectory('portable_loader'); fs.write('portable_loader/loader.log','') end
@@ -30,7 +36,17 @@ function M.install(is_thread)
     local register
     local function transform(source,name)
         if type(source)~='string' or source:byte(1)==27 then return source end
-        return engine:apply(name or '',source,register)
+        local patched=engine:apply(name or '',source,register)
+        if name and name:find('src/game_object.lua',1,true) then
+            -- Steamodded already has the shader source in memory. Its temporary
+            -- file round-trip can fail on packaged/read-only or unwritable saves.
+            -- Compile the source directly; shader errors still propagate normally.
+            local temporary_shader=[[love%.filesystem%.write%(%s*self%.key%s*%.%.%s*["']%-temp%.fs["']%s*,%s*file%s*%)%s*G%.SHADERS%[self%.key%]%s*=%s*love%.graphics%.newShader%(%s*self%.key%s*%.%.%s*["']%-temp%.fs["']%s*%)%s*love%.filesystem%.remove%(%s*self%.key%s*%.%.%s*["']%-temp%.fs["']%s*%)]]
+            local count
+            patched,count=patched:gsub(temporary_shader,'G.SHADERS[self.key] = love.graphics.newShader(file)')
+            if count>0 then log('Steamodded shaders: compiling directly from source, without temporary files') end
+        end
+        return patched
     end
     local function compile(source,name,mode,env)
         if name ~= nil then name=tostring(name) end
@@ -45,7 +61,8 @@ function M.install(is_thread)
         end
         return fn,err
     end
-    local nativefs=require('portable_loader.filesystem').new(fs,compile)
+    local nativefs=require('portable_loader.filesystem').new(fs,compile,profiles)
+    if profiles then log('Save profile: '..profiles.identity..' ('..profiles.mode..')') end
     package.loaded.nativefs=nativefs
     package.preload.nativefs=function() return nativefs end
     local lovely={version='0.7.1',mod_dir=fs.getSaveDirectory()..'/mods',implementation='portable-lua',capabilities={pattern=true,regex='source-code subset',copy=true,module=true,native_libraries=false}}

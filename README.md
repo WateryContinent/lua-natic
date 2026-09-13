@@ -1,10 +1,12 @@
-# Lua-natic
+<div align="center">
+   <img height="170" src="/assets/branding/logo.png" alt="Logo">
+</div>
+<div align="center">
+  <p><i><b>Balatro mods, a little unhinged...</b></a></i></p>
+  <p><small>(yes i know cooltext.com to the rescue)</small></p>
+</div>
 
-*Balatro mods, a little unhinged.*
-
-A portable Balatro mod loader, built with Nintendo Switch homebrew in mind, although any platform that can run Balatro should be able to run Lua-natic.
-
-No native Lovely injector needed. **You supply the game, none of the offical game files are included.**
+Lua-natic is a Balatro mod loader, built with places where dlls can't take you in mind. No native Lovely injector needed. Please note that this repo **does NOT** include the game assets, you have to provide them.
 
 ## Setup
 
@@ -25,10 +27,6 @@ The new game folder defaults to `dist/Balatro.love/`. Transfer it using your run
 Your original files aren't changed.
 
 Prefer a single command? Use `python3 installer.py --game "/path/to/Balatro.love" --download-mods core`.
-
-Switch startup has been reported working, but support is experimental and the
-installer hasn't been tested end-to-end. Keep your working copy safe.
-**Don't upload the output folder: it contains your game.**
 
 [Setup options and troubleshooting](docs/PORTABILITY.md) · [Credits](THIRD_PARTY.md)
 
@@ -84,4 +82,16 @@ LOVE_GAME_DIR="$PWD/dist/Balatro.love" bash platforms/apple/build.sh macos
 
 The result is in `platforms/apple/build/Build/Products/Release/Lua-natic.app`. `bash platforms/apple/build.sh ios` creates an unsigned device build; use Xcode signing to install it.
 
-The bundled runtimes contain no Balatro files. Generated apps and your game folder must stay out of GitHub. See [runtime credits](runtimes/README.md).
+The bundled runtimes contain no Balatro files. See [runtime credits](runtimes/README.md).
+
+### App names
+
+The application names are fixed: `Lua-natic.exe` on Windows and `Lua-natic.app` on Mac. The menu asks where to put the output, not what to rename the app. Game-folder output defaults to `Lua-natic.love`. Windows DLLs stay beside `Lua-natic.exe`; its containing folder can still have a custom path when using `--output`.
+
+## Separate Cryptid saves
+
+Lua-natic keeps Cryptid and non-Cryptid games in separate save profiles. With the default save identity, these are `BalatroNative-cryptid` and `BalatroNative-standard`.
+
+Enable or disable Cryptid in Mods, then restart. Mod enable/disable choices carry across; runs, progress, settings and mod configuration stay separate. A custom `--identity` is used as the prefix for both profiles.
+
+The first launch with this change starts fresh profiles. Your previous mixed saves are left untouched and are not automatically imported.

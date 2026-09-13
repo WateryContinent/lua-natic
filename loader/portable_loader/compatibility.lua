@@ -341,8 +341,14 @@ local function install_menu(runtime)
 end
 
 function M.install(runtime)
+    if love.filesystem.getInfo('portable_loader/branding.lua') then
+        require('portable_loader.branding').install()
+    end
     install_mobile_shaders(runtime)
     install_menu(runtime)
+    if love.filesystem.getInfo('portable_loader/settings.lua') then
+        require('portable_loader.settings').install(M.VERSION, runtime)
+    end
     local load_game=love.load
     local base_say_stuff=Card_Character.say_stuff
     love.load=function(...)

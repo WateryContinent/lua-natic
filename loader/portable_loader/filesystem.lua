@@ -1,7 +1,7 @@
 -- Nativefs API backed exclusively by LOVE's virtual filesystem.
 -- The save-root prefix represents the merged LOVE namespace, not host IO.
 local M={}
-function M.new(fs,compile)
+function M.new(fs,compile,profiles)
     local save=fs.getSaveDirectory():gsub('\\','/'):gsub('/+$','')
     local source=fs.getSource():gsub('\\','/'):gsub('/+$','')
     local cwd=''
@@ -37,6 +37,10 @@ function M.new(fs,compile)
     end
     function nfs.write(path,data)
         path=resolve(path)
+        if profiles then
+            local handled,err=profiles.set_marker(path,true)
+            if handled~=nil then return handled,err end
+        end
         if path:match('^mods/') then path=overlay(path) end
         local parent=path:match('^(.*)/')
         if parent then local ok,err=fs.createDirectory(parent); if not ok then return false,err end end
@@ -65,7 +69,12 @@ function M.new(fs,compile)
         return fs.createDirectory(path)
     end
     function nfs.remove(path)
-        path=resolve(path); if path:match('^mods/') then path=overlay(path) end
+        path=resolve(path)
+        if profiles then
+            local handled,err=profiles.set_marker(path,false)
+            if handled~=nil then return handled,err end
+        end
+        if path:match('^mods/') then path=overlay(path) end
         return fs.remove(path)
     end
     function nfs.getWorkingDirectory() return save..(cwd=='' and '' or '/'..cwd) end

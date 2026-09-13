@@ -525,7 +525,7 @@
 			<key>buildSettings</key>
 			<dict>
 				<key>ASSETCATALOG_COMPILER_APPICON_NAME</key>
-				<string>OS X AppIcon</string>
+				<string>LuaNaticCryptid1</string>
 				<key>CODE_SIGN_ENTITLEMENTS</key>
 				<string>love.entitlements</string>
 				<key>CODE_SIGN_IDENTITY</key>
@@ -581,7 +581,7 @@
 			<key>buildSettings</key>
 			<dict>
 				<key>ASSETCATALOG_COMPILER_APPICON_NAME</key>
-				<string>OS X AppIcon</string>
+				<string>LuaNaticCryptid1</string>
 				<key>CODE_SIGN_ENTITLEMENTS</key>
 				<string>love.entitlements</string>
 				<key>CODE_SIGN_IDENTITY</key>
@@ -1198,7 +1198,7 @@
 				<key>ARCHS</key>
 				<string>$(ARCHS_STANDARD_64_BIT)</string>
 				<key>ASSETCATALOG_COMPILER_APPICON_NAME</key>
-				<string>iOS AppIcon</string>
+				<string>LuaNaticCryptid1</string>
 				<key>CLANG_WARN_BOOL_CONVERSION</key>
 				<string>YES</string>
 				<key>CLANG_WARN_CONSTANT_CONVERSION</key>
@@ -1315,7 +1315,7 @@
 				<key>ARCHS</key>
 				<string>$(ARCHS_STANDARD_64_BIT)</string>
 				<key>ASSETCATALOG_COMPILER_APPICON_NAME</key>
-				<string>iOS AppIcon</string>
+				<string>LuaNaticCryptid1</string>
 				<key>CLANG_WARN_BOOL_CONVERSION</key>
 				<string>YES</string>
 				<key>CLANG_WARN_CONSTANT_CONVERSION</key>
@@ -1427,7 +1427,7 @@
 				<key>ARCHS</key>
 				<string>$(ARCHS_STANDARD_64_BIT)</string>
 				<key>ASSETCATALOG_COMPILER_APPICON_NAME</key>
-				<string>iOS AppIcon</string>
+				<string>LuaNaticCryptid1</string>
 				<key>CLANG_WARN_BOOL_CONVERSION</key>
 				<string>YES</string>
 				<key>CLANG_WARN_CONSTANT_CONVERSION</key>
@@ -1744,7 +1744,7 @@
 			<key>buildSettings</key>
 			<dict>
 				<key>ASSETCATALOG_COMPILER_APPICON_NAME</key>
-				<string>OS X AppIcon</string>
+				<string>LuaNaticCryptid1</string>
 				<key>CODE_SIGN_ENTITLEMENTS</key>
 				<string>love.entitlements</string>
 				<key>CODE_SIGN_IDENTITY</key>

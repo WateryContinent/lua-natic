@@ -22,7 +22,7 @@ local function target_matches(t,name)
     return t==name
 end
 function M.new(fs,log)
-    local self=setmetatable({fs=fs,log=log or print,patches={},vars={},targets={},report={}},M)
+    local self=setmetatable({fs=fs,log=log or print,patches={},vars={},targets={},by_target={},report={}},M)
     local function is_metadata(name)
         return name:sub(1,2)=='._' or name=='__MACOSX' or name=='.DS_Store'
     end
@@ -55,7 +55,18 @@ function M.new(fs,log)
                 if not ({pattern=true,regex=true,copy=true,module=true})[kind] then error(file.path..': unsupported patch type '..kind) end
                 local entry={kind=kind,spec=spec,root=file.root,file=file.path,index=i,order=#self.patches+1,priority=(document.manifest or {}).priority or 0}
                 if kind=='regex' then entry.regex=regex.compile(assert(spec.pattern),spec) end
-                if kind=='pattern' then entry.pattern={}; for _,line in ipairs(lines(assert(spec.pattern))) do entry.pattern[#entry.pattern+1]=glob(trim(line)) end end
+                if kind=='pattern' then
+                    entry.pattern={}
+                    for _,line in ipairs(lines(assert(spec.pattern))) do
+                        local text=trim(line)
+                        entry.pattern[#entry.pattern+1]=glob(text)
+                        -- An exact line must occur somewhere in the source.
+                        -- Use the longest one as a cheap rejection before splitting it.
+                        if not text:find('[*?]') and #text>#(entry.literal_hint or '') then
+                            entry.literal_hint=text
+                        end
+                    end
+                end
                 self.patches[#self.patches+1]=entry
                 local target=spec.target or spec.before
                 if type(target)=='table' then for _,v in ipairs(target) do self.targets[v]=true end else self.targets[assert(target)]=true end
@@ -71,11 +82,25 @@ function M.new(fs,log)
         if a.kind~=b.kind then return a.kind=='pattern' end
         return a.order<b.order
     end)
+    -- Index after sorting so each file retains exactly the original patch order.
+    for _,entry in ipairs(self.patches) do
+        local target=entry.spec.target or entry.spec.before
+        local targets=type(target)=='table' and target or {target}
+        local seen={}
+        for _,name in ipairs(targets) do
+            if not seen[name] then
+                seen[name]=true
+                self.by_target[name]=self.by_target[name] or {}
+                table.insert(self.by_target[name],entry)
+            end
+        end
+    end
     self.log('Discovered '..#self.patches..' patches in '..#files..' manifests')
     return self
 end
 function M:pattern(source,entry)
     local spec,patterns=entry.spec,entry.pattern
+    if entry.literal_hint and not source:find(entry.literal_hint,1,true) then return source,0 end
     local raw=lines(source); local offsets={}; local pos=1
     for i,line in ipairs(raw) do offsets[i]=pos; pos=pos+#line+1 end
     offsets[#raw+1]=#source+1
@@ -143,8 +168,10 @@ end
 function M:apply(name,source,register)
     name=name:gsub('^@','')
     if not self.targets[name] then return source end
+    local clock=love and love.timer and love.timer.getTime or os.clock
+    local started=clock()
     local applied=0
-    for _,entry in ipairs(self.patches) do
+    for _,entry in ipairs(self.by_target[name] or {}) do
         local spec=entry.spec
         if target_matches(spec.target or spec.before,name) then
             local count=0
@@ -167,7 +194,7 @@ function M:apply(name,source,register)
         end
     end
     source=source:gsub('{{lovely:([%w_]+)}}',function(key) return self.vars[key] or '{{lovely:'..key..'}}' end)
-    self.log('Applied '..applied..' patches to '..name)
+    self.log(('Applied %d patches to %s in %.3fs'):format(applied,name,clock()-started))
     return source
 end
 return M

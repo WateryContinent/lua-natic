@@ -9,6 +9,11 @@ case "${1:-macos}" in
   ios|device) scheme='Lua-natic iOS'; destination='generic/platform=iOS' ;;
   *) printf 'Usage: ./build.sh macos|ios (no simulators)\n' >&2; exit 2 ;;
 esac
-xcodebuild -workspace Lua-natic.xcworkspace -scheme "$scheme" \
+icon_args=()
+game_dir="${LOVE_GAME_DIR:-$PWD/game}"
+if [[ -f "$game_dir/lua-natic-icon.xcconfig" ]]; then
+  icon_args=(-xcconfig "$game_dir/lua-natic-icon.xcconfig")
+fi
+xcodebuild -workspace Lua-natic.xcworkspace -scheme "$scheme" "${icon_args[@]}" \
   -configuration Release -destination "$destination" -derivedDataPath build \
   CODE_SIGNING_ALLOWED=NO build
