@@ -2,13 +2,14 @@
 
 *Balatro mods, a little unhinged.*
 
-A portable Balatro mod loader, built with Nintendo Switch homebrew in mind.
-No native Lovely injector needed. **You supply the game; none is included.**
+A portable Balatro mod loader, built with Nintendo Switch homebrew in mind, although any platform that can run Balatro should be able to run Lua-natic.
+
+No native Lovely injector needed. **You supply the game, none of the offical game files are included.**
 
 ## Setup
 
-You need Python 3.10+, your own Balatro files, and a compatible LÖVE runtime.
-Your game must already boot on the device. Development used Balatro 1.0.1o.
+You need Python 3.10+ and your own Balatro files.
+Development used Balatro 1.0.1o.
 
 From this folder, run:
 
