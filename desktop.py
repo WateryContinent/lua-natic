@@ -261,7 +261,7 @@ def main(api):
     parser.add_argument('--list-mods', action='store_true')
     parser.add_argument('--scan-mods', action='store_true', help='Scan the mods folder beside the installer, then exit.')
     parser.add_argument('--no-local-mods', action='store_true', help='Do not include mods from the local drop folder.')
-    parser.add_argument('--identity', default='BalatroNative')
+    parser.add_argument('--identity', default='luanatic')
     choices = parser.add_mutually_exclusive_group()
     choices.add_argument('--mods-dir')
     choices.add_argument('--download-mods', choices=['core', 'all'])

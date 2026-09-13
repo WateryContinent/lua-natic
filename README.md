@@ -94,11 +94,11 @@ The application names are fixed: `Lua-natic.exe` on Windows and `Lua-natic.app` 
 
 ## Separate Cryptid saves
 
-Lua-natic keeps Cryptid and non-Cryptid games in separate save profiles. With the default save identity, these are `BalatroNative-cryptid` and `BalatroNative-standard`.
+Lua-natic keeps non-Cryptid saves in `luanatic` and Cryptid saves in `luanatic-cryptid` by default.
 
-Enable or disable Cryptid in Mods, then restart. Mod enable/disable choices carry across; runs, progress, settings and mod configuration stay separate. A custom `--identity` is used as the prefix for both profiles.
+Enable or disable Cryptid in Mods, then restart. Mod enable/disable choices carry across; runs, progress, settings and mod configuration stay separate. A custom `--identity` is used directly for non-Cryptid saves, with `-cryptid` added for Cryptid saves.
 
-The first launch with this change starts fresh profiles. Your previous mixed saves are left untouched and are not automatically imported.
+New builds use these names. Existing `BalatroNative-standard`, `BalatroNative-cryptid` and older mixed saves are left untouched and are not automatically imported, so the new profiles start fresh unless you transfer your saves.
 
 ## License
 

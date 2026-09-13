@@ -5,7 +5,7 @@ local state_file = 'portable_loader/mod-profile-state.cfg'
 
 function M.select(fs)
     local base = fs.getIdentity()
-    local identities = {standard = base .. '-standard', cryptid = base .. '-cryptid'}
+    local identities = {standard = base, cryptid = base .. '-cryptid'}
     local roots, cryptid, initial = {}, {}, {}
     local raw_info = fs.getInfo
     for _, directory in ipairs(fs.getDirectoryItems('mods')) do
