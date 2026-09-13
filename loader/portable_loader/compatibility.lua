@@ -500,8 +500,10 @@ function M.install(runtime)
         runtime.log('Save directory: '..love.filesystem.getSaveDirectory())
     end
     local handler=love.errorhandler or love.errhand
+    local crash_info=require('portable_loader.crash_info')
     local function on_error(message)
-        runtime.log('RUNTIME ERROR: '..tostring(message)..'\n'..debug.traceback('',2))
+        message=crash_info.decorate(message)
+        pcall(runtime.log,'RUNTIME ERROR: '..message..'\n'..debug.traceback('',2))
         return handler(message)
     end
     love.errorhandler=on_error

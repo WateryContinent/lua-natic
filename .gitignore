@@ -28,6 +28,7 @@
 !/loader/portable_loader/mobile_buttons.lua
 !/loader/portable_loader/touch_input.lua
 !/loader/portable_loader/banner_touch.lua
+!/loader/portable_loader/crash_info.lua
 !/docs/
 /docs/*
 !/docs/COMPATIBILITY.md
