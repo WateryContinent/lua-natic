@@ -26,6 +26,8 @@ Lua-natic and Steamodded are always included. Other mods are optional; dependenc
 The game-folder export is created at `dist/game/Lua-natic.love/`. Transfer it using your runtime's usual setup.
 Your original files aren't changed.
 
+**Startup can take a little while**, especially with lots of mods. Give the game some time to load before closing it or trying again.
+
 Prefer a single command? Use `python3 installer.py --game "/path/to/Balatro.love" --download-mods core`.
 
 [Mod compatibility](docs/COMPATIBILITY.md) · [Credits](THIRD_PARTY.md)
