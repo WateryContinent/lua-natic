@@ -31,7 +31,6 @@ function M.install(version, runtime)
     local load = love.load
     love.load = function(...)
         local result = load(...)
-        require('portable_loader.ui_bounds').install()
         music.install(preferences, runtime)
         local attention = attention_text
         attention_text = function(args, ...)

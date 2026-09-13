@@ -25,7 +25,6 @@
 !/loader/portable_loader/toml.lua
 !/loader/portable_loader/compatibility.lua
 !/loader/portable_loader/drag_targets.lua
-!/loader/portable_loader/ui_bounds.lua
 !/docs/
 /docs/*
 !/docs/COMPATIBILITY.md
