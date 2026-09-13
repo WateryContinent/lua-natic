@@ -1,0 +1,15 @@
+{
+  "core": [
+    {"directory": "Steamodded", "repository": "Steamodded/smods", "ref": "1.0.0-beta-0827c"},
+    {"directory": "Cryptid", "repository": "SpectralPack/Cryptid", "ref": "v0.5.12a"},
+    {"directory": "Talisman", "repository": "SpectralPack/Talisman", "ref": "v2.5"}
+  ],
+  "extras": [
+    {"directory": "JokerDisplay", "repository": "nh6574/JokerDisplay", "ref": "v1.9.1"},
+    {"directory": "Saturn", "repository": "OceanRamen/Saturn", "ref": "alpha-0.2.2-E-qf3"},
+    {"directory": "HandyBalatro", "repository": "SleepyG11/HandyBalatro", "ref": "v1.5.1p"},
+    {"directory": "MikasBalatro", "repository": "MikaSchoenmakers/MikasBalatro", "ref": "496ed36cd8c14e31dcee0279b29afc2dd3a7f7fc"},
+    {"directory": "CardSleeves", "repository": "larswijn/CardSleeves", "ref": "v1.9.4"},
+    {"directory": "RegularShowDeck", "repository": "Sesebasti/BalatroDeckSkins", "tree": "309311d1f6592693a90d4855281b2fe045fa1eb6"}
+  ]
+}
