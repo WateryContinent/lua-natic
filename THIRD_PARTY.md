@@ -1,19 +1,12 @@
-# Third-party software and game ownership
+# Credits
 
-This repository contains original loader and installer code, not Balatro.
-Its MIT license covers only that original code and documentation. It does not
-grant rights to the game, game artwork, music, mods, or console runtimes.
+Lua-natic's original code uses the [MIT license](LICENSE).
+That license does not cover Balatro, downloaded mods, or console runtimes.
 
-Users must supply their own legitimately obtained game files. Never publish
-the installer's generated output: it contains those files.
+The loader follows part of [Lovely 0.7.1](https://github.com/ethangreen-dev/lovely-injector/tree/v0.7.1)'s
+patch format. It is a separate implementation, not the upstream injector.
 
-The manifest behaviour was implemented with reference to
-[Lovely 0.7.1](https://github.com/ethangreen-dev/lovely-injector/tree/v0.7.1).
-This is a separate, incomplete Lua implementation, not the upstream injector.
-No upstream native executable is included.
-
-Optional downloads are fetched directly from these projects. Their original
-license and attribution files remain in the user's local mod directories:
+Optional mods download from their original projects:
 
 - [Steamodded](https://github.com/Steamodded/smods)
 - [Cryptid](https://github.com/SpectralPack/Cryptid)
@@ -23,14 +16,11 @@ license and attribution files remain in the user's local mod directories:
 - [Handy](https://github.com/SleepyG11/HandyBalatro)
 - [Mika's collection](https://github.com/MikaSchoenmakers/MikasBalatro)
 - [CardSleeves](https://github.com/larswijn/CardSleeves)
-- [Regular Show Deck collection source](https://github.com/Sesebasti/BalatroDeckSkins):
-  Regular Show artwork by rynagon, code by NyxForKicks. Only that skin is selected.
+- [Regular Show Deck](https://github.com/Sesebasti/BalatroDeckSkins): art by rynagon, code by NyxForKicks.
 
-See `mod-sources.json` for selected versions. Mods are not bundled in this repo
-and are not relicensed under its MIT license. Downloads are opt-in. The
-installer never runs downloaded install scripts; installed Lua mods are code
-and will run when the user starts the game. Only install mods you trust.
+Selected versions are in `mod-sources.json`. Their licenses stay with the
+local downloads. Mods run code, so only install ones you trust.
 
-LÖVE and any console runtime are separate requirements. No Nintendo SDK files,
-firmware, encryption keys, console binaries, or Steam libraries are provided.
-This project is not affiliated with LocalThunk, Playstack, Nintendo, or Valve.
+Bring your own legitimately obtained game. No game files, mods, console
+binaries, or Nintendo SDK files are bundled here. Don't redistribute the
+installer's output. This project isn't affiliated with the game or platform owners.

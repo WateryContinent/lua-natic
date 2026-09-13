@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a local, user-supplied game. No game files ship with this program."""
+"""lua-natic: prepare a local, user-supplied game. No game files ship with this program."""
 
 import argparse
 import base64
@@ -128,7 +128,7 @@ def copy_game(source, stage):
 
 
 def download(url):
-    request = Request(url, headers={"User-Agent": "portable-balatro-installer"})
+    request = Request(url, headers={"User-Agent": "lua-natic-installer"})
     with urlopen(request, timeout=60) as response:
         data = response.read(MAX_DOWNLOAD + 1)
     if len(data) > MAX_DOWNLOAD:
@@ -259,7 +259,7 @@ def configure(stage, identity):
     shutil.copyfile(ROOT / "loader" / "main.lua", stage / "main.lua")
     with (stage / "conf.lua").open("a", encoding="utf-8") as output:
         output.write(
-            "\n-- portable-balatro: isolated save identity\n"
+            "\n-- lua-natic: isolated save identity\n"
             "local portable_original_conf = love.conf\n"
             "function love.conf(t)\n"
             "    if portable_original_conf then portable_original_conf(t) end\n"
@@ -284,10 +284,10 @@ def configure(stage, identity):
                 "        sendWarnMessage('Online mod updates are disabled in this portable build', 'Index')\n"
                 "        return false"
             )
-            state = inject_function_guard(index, r"SMODS\." + name + r"\s*=\s*function\([^\n)]*\)", "portable-balatro: offline-" + name, body)
+            state = inject_function_guard(index, r"SMODS\." + name + r"\s*=\s*function\([^\n)]*\)", "lua-natic: offline-" + name, body)
             report.append({"file": str(index.relative_to(stage)), "guard": name, "status": state})
         state = inject_function_guard(
-            utils, r"function\s+SMODS\.restart_game\s*\(\s*\)", "portable-balatro: manual-restart",
+            utils, r"function\s+SMODS\.restart_game\s*\(\s*\)", "lua-natic: manual-restart",
             "        sendWarnMessage('Closing game; please reopen it manually', 'Restart')\n"
             "        love.event.quit()\n"
             "        return",
@@ -322,7 +322,7 @@ def main():
         if output == mods_source or mods_source in output.parents or output in mods_source.parents:
             parser.error("Mods input and output must not overlap")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".portable-balatro-", dir=output.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix=".lua-natic-", dir=output.parent) as temporary:
         stage = Path(temporary) / "game"
         stage.mkdir()
         copy_game(source, stage)
@@ -338,7 +338,7 @@ def main():
         elif args.download_mods:
             records = install_downloads(args.download_mods, mods)
         changes = configure(stage, args.identity)
-        (stage / "portable-install.json").write_text(json.dumps({
+        (stage / "lua-natic-install.json").write_text(json.dumps({
             "format": 1, "save_identity": args.identity, "downloads": records,
             "compatibility_changes": changes, "contains_user_game_files": True,
         }, indent=2) + "\n", encoding="utf-8")

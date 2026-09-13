@@ -20,7 +20,7 @@ function M.install(is_thread)
     end
     local raw_compile=loadstring or load
     local function log(message)
-        message='[Portable Lovely] '..tostring(message)
+        message='[Lua-natic] '..tostring(message)
         print(message)
         fs.createDirectory('portable_loader')
         fs.append(is_thread and 'portable_loader/threads.log' or 'portable_loader/loader.log',message..'\n')
@@ -58,8 +58,8 @@ function M.install(is_thread)
     _G.lovely=lovely
     -- Optional online features are unavailable without a platform HTTPS backend.
     -- Keep this failure inside callers' pcall(require), not in game startup.
-    package.preload['luajit-curl']=function() error('Portable loader: native curl is unavailable; online mod features are disabled',0) end
-    package.preload['SMODS.https']=function() error('Portable loader: no portable HTTPS backend configured',0) end
+    package.preload['luajit-curl']=function() error('Lua-natic: native curl is unavailable; online mod features are disabled',0) end
+    package.preload['SMODS.https']=function() error('Lua-natic: no portable HTTPS backend configured',0) end
     register=function(name,path,display,entry)
         if name=='nativefs' or name=='luajit-curl' or name=='SMODS.https' then return end
         if package.loaded[name] then return end

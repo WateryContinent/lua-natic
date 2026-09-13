@@ -1,68 +1,42 @@
-# Portability and known limits
+# Setup and troubleshooting
 
-## Source and patch lifecycle
+## Options
 
-The installed entrypoint starts the loader before loading any game modules.
-The user's original entrypoint is copied locally to
-`portable_loader/base_main.lua` and compiled under the target name `main.lua`.
-LÖVE file loading, Lua module search, and named SMODS buffers are intercepted.
-Thread source receives the loader bootstrap too.
+- `--game`: your game folder, ZIP-format `.love`, or macOS `.app`.
+- `--download-mods core`: Steamodded, Cryptid, and Talisman.
+- `--download-mods all`: core mods plus the selected extras.
+- `--mods-dir "/path/to/Mods"`: use your own mods instead of downloading.
+- `--output "/path/to/new/folder"`: change the output location. It must not exist.
+- `--identity MySave`: use a separate save profile location.
 
-The parser and matcher implement the features used during development, not the
-entire TOML or Rust regex specifications. Unsupported patch types or regex
-constructs can stop startup. Pattern/regex match counts are logged; zero matches
-are sometimes intentional for optional integrations. Never treat a mod-menu
-entry alone as evidence that all its patches and assets loaded successfully.
-
-## Selected mod versions
-
-Core versions follow the Cryptid 0.5.12a combination used during development.
-JokerDisplay 1.9.1 was selected because checked newer versions declare Lovely
-0.9.0, while this loader targets 0.7.1. Handy 1.5.1p is selected instead of 2.x.
-Mika's collection uses the legacy Steamodded API. Compatibility of every feature
-in the complete combination has not been established.
-
-GitHub release tags are version-pinned but not immutable cryptographic locks.
-The installer records the SHA-256 of downloaded archives in a local manifest
-for provenance; that is not a signature or a publisher authenticity guarantee.
-Review source changes before updating refs. Original mod licenses are retained.
+Without a mod option, the output's `mods/` folder is empty.
+Use `python` instead of `python3` if that's how your computer runs Python 3.
 
 ## Switch
 
-Obtain a compatible LÖVE homebrew runtime separately. This repo neither builds
-nor bundles it. Input APIs, shaders, threading, storage identity and memory
-limits depend on that runtime. The game's platform services must also be
-compatible; the installer does not strip Steam initialization or ownership code.
+Lua-natic doesn't include a Switch runtime or build an NRO. It also doesn't
+change Steam initialization. Your game and runtime must already work together.
+Transfer the output using that runtime's instructions.
 
-Transfer the generated folder using your runtime's documented layout. It may
-need a separately packaged archive; this installer does not build an NRO.
-The runtime filters macOS metadata, and setup avoids copying metadata sidecars.
+Startup can be slow. Caching isn't implemented yet. Not every mod or Lovely
+patch is supported, and online mod features are disabled. Restart closes the
+game; reopen it manually.
 
-The user reported successful Switch startup after metadata and native-module
-fixes. Cold startup was reported around 30 seconds before an earlier error.
-Patch parsing, regex processing, per-thread bootstrap and SD logging are possible
-contributors, not measured causes. Patched-source caching is not implemented.
+The loader ignores macOS `._` metadata files. Keep the latest loader files
+when transferring updates.
 
-The prior development unit/regex checks were on desktop with synthetic and
-private local inputs. They do not validate this new installer or all console
-gameplay. No game-source test corpus is distributed.
+## Saves and updates
 
-## Optional services
+Saves use LÖVE's save directory, not necessarily the game folder.
+The default identity is still `BalatroNative` so the rename doesn't move saves.
+Internal `portable_loader` paths also stay unchanged for compatibility.
 
-The loader blocks its native curl/SMODS HTTPS module backends. The installer
-guards the stock HTTPS imports and debug socket and disables the experimental
-Steamodded online updater. It does not provide a fake networking implementation.
-Other mods may still require unsupported services and must fail honestly.
+Back up saves before changing mods. If you replace Steamodded, rerun setup into
+a new folder to reapply the compatibility fixes. Don't overwrite a working copy.
 
-Restart requests normal quit and manual relaunch, including on desktop portable
-builds. Do not force-kill save threads to simulate a restart.
+## Reporting a problem
 
-## Filesystem boundaries
-
-Mod reads use LÖVE's source/save namespace. Writes to `mods/...` through nativefs
-are redirected into `portable_config/mods/...` in the save directory. Arbitrary
-host paths are rejected. This adapter is not a security sandbox: trusted mods
-execute Lua and may call other runtime APIs.
-
-Game files in `dist/`, any supplied mods and generated source dumps must never
-be uploaded as repository content or release attachments.
+Send the error message, filename, runtime version, and mod versions.
+Logs live under `portable_loader/` in the save directory.
+Don't upload whole logs, generated Lua dumps, saves, or game folders: they may
+contain game code or personal information.
