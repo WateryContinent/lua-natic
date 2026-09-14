@@ -30,6 +30,7 @@
 !/loader/portable_loader/banner_touch.lua
 !/loader/portable_loader/crash_info.lua
 !/loader/portable_loader/joker_display_rendering.lua
+!/loader/portable_loader/joker_display_settings.lua
 !/docs/
 /docs/*
 !/docs/COMPATIBILITY.md

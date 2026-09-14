@@ -8,6 +8,7 @@ function M.install(version, runtime)
     local saved = love.filesystem.read(path)
     -- The new opt-in starts disabled, including when upgrading the old setting.
     local preferences = {enable_menu_cards = saved and saved:match('enable_menu_cards=true') ~= nil or false}
+    preferences.enable_title_logo = not (saved and saved:match('enable_title_logo=false'))
     local music = require('portable_loader.music')
     local valid_music = {}
     for _, option in ipairs(music.options) do valid_music[option.id] = true end
@@ -86,9 +87,12 @@ function M.install(version, runtime)
     end
     local function save()
         sync_title()
+        local branding = package.loaded['portable_loader.branding']
+        if branding and branding.set_title_logo then branding.set_title_logo(preferences.enable_title_logo) end
         local ok, err = love.filesystem.createDirectory('portable_loader')
         if ok then
-            local lines = {'enable_menu_cards=' .. tostring(preferences.enable_menu_cards)}
+            local lines = {'enable_menu_cards=' .. tostring(preferences.enable_menu_cards),
+                'enable_title_logo=' .. tostring(preferences.enable_title_logo)}
             for _, area in ipairs(music.contexts) do
                 local key = 'music_' .. area.key
                 lines[#lines + 1] = key .. '=' .. preferences[key]
@@ -200,6 +204,8 @@ function M.install(version, runtime)
                 {n = G.UIT.R, config = {align = 'cm', minh = 0.2}, nodes = {}},
                 create_toggle({label = 'Enable menu cards', ref_table = preferences,
                     ref_value = 'enable_menu_cards', callback = save}),
+                create_toggle({label = 'Lua-natic title logo', ref_table = preferences,
+                    ref_value = 'enable_title_logo', callback = save}),
                 UIBox_button({label = {'Music themes'}, button = 'lua_natic_music_settings',
                     minw = 5, colour = G.C.BLUE}),
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.04}, nodes = {
