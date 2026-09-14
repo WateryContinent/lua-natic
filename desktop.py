@@ -143,18 +143,6 @@ def package_ios(game, temporary, root, icon):
     game.rename(result / 'game')
     try:
         subprocess.run([shutil.which('node'), str(template / 'setup.mjs'), str(result)], check=True)
-        # Replace only Mac catalog entries; iPhone icons retain opaque corners.
-        iconset = temporary / 'Lua-natic.iconset'
-        subprocess.run(['/usr/bin/iconutil', '-c', 'iconset',
-                        str(result / 'game/portable_loader/branding/icon.icns'),
-                        '-o', str(iconset)], check=True)
-        catalog = result / 'love/platform/xcode/Images.xcassets' / (ICONS[icon][1] + '.appiconset')
-        contents = json.loads((catalog / 'Contents.json').read_text())
-        for entry in contents.get('images', []):
-            if entry.get('idiom') == 'mac' and entry.get('filename'):
-                size = entry['size'].split('x')[0]
-                suffix = '@2x' if entry.get('scale') == '2x' else ''
-                shutil.copyfile(iconset / f'icon_{size}x{size}{suffix}.png', catalog / entry['filename'])
         project_path = result / 'love/platform/xcode/love.xcodeproj/project.pbxproj'
         converted = subprocess.run(
             ['/usr/bin/plutil', '-convert', 'xml1', '-o', '-', str(project_path)],
@@ -415,7 +403,7 @@ def main(api):
         local_records = api.local_mod_install(local_selection, mod_output, api)
         print('3/3 Installing Lua-natic and packaging...')
         changes = api.configure(game, args.identity, args.target)
-        install_artwork(root, game, args.icon, target=args.target)
+        install_artwork(root, game, args.icon)
         report = {'format': 1, 'loader_version': api.installer_version(), 'save_identity': args.identity,
                   'target': args.target, 'output': str(output), 'icon': args.icon, 'downloads': records,
                   'local_mods': local_records,

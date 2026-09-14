@@ -5,10 +5,6 @@ function M.install()
     M.installed = true
     local logo_path = 'portable_loader/branding/logo.png'
     local icon_path = 'portable_loader/branding/icon.png'
-    if love.system.getOS() == 'OS X'
-        and love.filesystem.getInfo('portable_loader/branding/icon-macos.png') then
-        icon_path = 'portable_loader/branding/icon-macos.png'
-    end
     local atlas
     local saved = love.filesystem.read('portable_loader/settings.cfg')
     local title_enabled = not (saved and saved:match('enable_title_logo=false'))
