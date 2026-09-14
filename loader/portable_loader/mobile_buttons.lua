@@ -1,4 +1,4 @@
--- Larger card action buttons only; do not resize general menus or tooltips.
+-- Card transactions use drag targets on mobile, not floating action buttons.
 local M = {}
 
 function M.install()
@@ -14,56 +14,60 @@ function M.install()
         can_buy_and_use = true, buy_and_use_button_check = true,
         can_redeem = true, can_open = true,
     }
-
-    local function labels(node, width)
-        local config = node.config or {}
-        if node.n == G.UIT.T then
-            config.scale = math.max(config.scale or 0.4, 0.45)
-        end
-        if type(config.maxw) == 'number' then
-            config.maxw = math.max(config.maxw, width - 0.2)
-        end
-        for _, child in pairs(node.nodes or {}) do labels(child, width) end
-    end
-
-    local function enlarge(node, card, width, pack)
-        local config = node.config or {}
-        local found = false
-        if config.ref_table == card and (actions[config.button] or checks[config.func]) then
-            config.minw = math.max(config.minw or 0, width)
-            if config.maxw then config.maxw = math.max(config.maxw, config.minw) end
-            if config.w then config.w = math.max(config.w, config.minw) end
-            config.minh = math.max(config.minh or 0, pack and 1.0 or 0.95)
-            if config.maxh then config.maxh = math.max(config.maxh, config.minh) end
-            config.padding = math.max(config.padding or 0, 0.1)
-            labels(node, config.minw)
-            found = true
-        end
-        for _, child in pairs(node.nodes or {}) do
-            if enlarge(child, card, width, pack) then found = true end
-        end
-        return found
-    end
-
-    local init = UIBox.init
-    UIBox.init = function(self, args, ...)
-        local config = args and args.config
-        local card = config and (config.parent or config.major)
-        if card and card.is and card:is(Card) and args.definition then
-            local pack = card.area and card.area == G.pack_cards
-            local width = pack and math.max(1.8, card.T.w - 0.15)
-                or math.max(1.5, math.min(1.9, card.T.w * 0.8))
-            if enlarge(args.definition, card, width, pack) then
-                local side = config.align == 'cr' or config.align == 'cl'
-                if side and G.ROOM_ATTACH then
-                    local room = G.ROOM_ATTACH.T
-                    local fits_right = card.T.x + card.T.w + width + 0.5 < room.x + room.w - 0.2
-                    config.align = fits_right and 'cr' or 'cl'
-                    config.offset = {x = fits_right and 0.12 or -0.12, y = 0}
-                end
+    local function no_action() end
+    local function passive(node)
+        if node.states then
+            node.states.visible = false
+            for _, key in ipairs({'drag', 'click', 'hover', 'collide', 'release_on', 'focus'}) do
+                if node.states[key] then node.states[key].can = false end
             end
         end
-        return init(self, args, ...)
+        for _, child in pairs(node.children or {}) do passive(child) end
+    end
+    local function hide(box)
+        if not box or box.REMOVED then return end
+        -- Keep config for mods, but ignore Card.draw re-enabling visible.
+        box.draw, box.drag = no_action, no_action
+        passive(box)
+    end
+    local function card_actions(card)
+        return card.area and (card.area == G.pack_cards or card.area == G.jokers
+            or card.area == G.consumeables or card.area == G.shop_jokers
+            or card.area == G.shop_booster or card.area == G.shop_vouchers)
+    end
+    local function hide_card_buttons(card)
+        if not card_actions(card) or not card.children then return end
+        for _, key in ipairs({'use_button', 'sell_button', 'buy_button', 'buy_and_use_button'}) do
+            hide(card.children[key])
+        end
+    end
+    local function contains_action(node, card)
+        local config = node.config or {}
+        if config.ref_table == card and (actions[config.button] or checks[config.func]) then return true end
+        for _, child in pairs(node.nodes or {}) do
+            if contains_action(child, card) then return true end
+        end
+        return false
+    end
+    local init = UIBox.init
+    UIBox.init = function(self, args, ...)
+        local result = init(self, args, ...)
+        local config = args and args.config
+        local card = config and (config.parent or config.major)
+        if card and card.is and card:is(Card) and card_actions(card)
+            and args.definition and contains_action(args.definition, card) then hide(self) end
+        return result
+    end
+    local update = Card.update
+    Card.update = function(self, ...)
+        local result = update(self, ...)
+        hide_card_buttons(self)
+        return result
+    end
+    local draw = Card.draw
+    Card.draw = function(self, ...)
+        hide_card_buttons(self)
+        return draw(self, ...)
     end
 end
 

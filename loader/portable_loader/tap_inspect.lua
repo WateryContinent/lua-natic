@@ -56,6 +56,17 @@ function M.install()
         end
     end
 
+    function M.is_inspect_only(card)
+        return eligible(card) and (card.area == G.pack_cards or card.area == G.jokers
+            or card.area == G.consumeables or card.area == G.shop_jokers
+            or card.area == G.shop_booster or card.area == G.shop_vouchers)
+    end
+    function M.tap(card)
+        if not M.is_inspect_only(card) then return false end
+        if pinned and pinned.card == card and valid() then M.dismiss() else M.show(card) end
+        return true
+    end
+
     local click = Card.click
     Card.click = function(self, ...)
         local close = pinned and pinned.card == self

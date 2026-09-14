@@ -190,6 +190,12 @@ function M.install()
                 gesture.target = self.cursor_down.target
                 gesture.area = is_card(gesture.target) and gesture.target.area or nil
             elseif gesture.releasing then
+                local card = gesture.target
+                -- Pack/shop taps inspect even when a mod disables click.can.
+                if not gesture.dragged and not gesture.held and not changed()
+                    and not blocked(self) and is_card(card) and inspect.is_inspect_only(card) then
+                    if inspect.tap(card) then M.feedback() end
+                end
                 gesture = nil
                 self.lua_natic_touch_gesture = nil
             elseif changed() then
@@ -204,6 +210,7 @@ function M.install()
     Card.click = function(self, ...)
         local input = G.CONTROLLER.lua_natic_touch_gesture
         if input and input.target == self and (input.dragged or input.held) then return end
+        if input and input.target == self and inspect.is_inspect_only(self) then return end
         local result = click_card(self, ...)
         if input and input.target == self then M.feedback() end
         return result
