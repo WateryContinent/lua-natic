@@ -59,19 +59,21 @@ function M.install(version, runtime)
         if not card.states then return end
         if not preferences.enable_menu_cards and title_card(card) then
             if not hidden[card] then
-                local previous = {visible = card.states.visible, no_ui = card.no_ui, interactions = {}}
+                local previous = {no_ui = card.no_ui, interactions = {}}
                 for _, key in ipairs({'drag', 'hover', 'click', 'collide'}) do
                     if card.states[key] then previous.interactions[key] = {can = card.states[key].can} end
                 end
                 hidden[card] = previous
             end
-            card.states.visible = false
+            -- Title cards start invisible and are revealed by a delayed
+            -- animation. Do not snapshot or override that native state:
+            -- restoring its initial false value makes enabling cards fail.
+            -- Card.draw below suppresses rendering while this option is off.
             card.no_ui = true
             for key in pairs(hidden[card].interactions) do
                 if card.states[key] then card.states[key].can = false end
             end
         elseif hidden[card] then
-            card.states.visible = hidden[card].visible
             card.no_ui = hidden[card].no_ui
             for key, state in pairs(hidden[card].interactions) do
                 if card.states[key] then card.states[key].can = state.can end
