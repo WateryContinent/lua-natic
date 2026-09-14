@@ -231,10 +231,10 @@ local function install_menu(runtime)
                 local labels={}
                 local function label(text,scale,colour)
                     labels[#labels+1]={n=G.UIT.R,config={align='cl',padding=0.025,maxw=4.05},nodes={
-                        {n=G.UIT.T,config={text=text,scale=scale,colour=colour or G.C.UI.TEXT_LIGHT}}
+                        {n=G.UIT.T,config={text=text,scale=scale,colour=colour or G.C.UI.TEXT_LIGHT,maxw=3}}
                     }}
                 end
-                local lines=SMODS.smart_line_splitter(tostring(mod.name or id),24,true)
+                local lines=SMODS.smart_line_splitter(tostring(mod.name or id),18,true)
                 for index=1,math.min(2,#lines) do
                     label(lines[index]..(index==2 and #lines>2 and '...' or ''),0.42)
                 end
@@ -245,7 +245,7 @@ local function install_menu(runtime)
                     for _,name in ipairs(authors) do names[#names+1]=tostring(name) end
                     authors=table.concat(names,', ')
                 end
-                local author_lines=SMODS.smart_line_splitter(tostring(authors or 'Unknown'),28,true)
+                local author_lines=SMODS.smart_line_splitter(tostring(authors or 'Unknown'),20,true)
                 label(localize('b_by')..' '..(author_lines[1] or 'Unknown')..(#author_lines>1 and '...' or ''),0.27)
                 config.align='cl'
                 config.minw=4.25
@@ -253,7 +253,22 @@ local function install_menu(runtime)
                 config.minh=1.4
                 config.maxh=1.4
                 config._lunatic_mobile_tile=true
-                node.nodes={{n=G.UIT.C,config={align='cl',minw=4.05,maxw=4.05},nodes=labels}}
+                local atlas=SMODS.get_atlas(mod.prefix and mod.prefix..'_modicon' or 'modicon')
+                    or SMODS.get_atlas('tags')
+                local columns={{n=G.UIT.C,config={align='cl',minw=3,maxw=3},nodes=labels}}
+                if atlas then
+                    local ratio=(atlas.px or 1)/math.max(1,atlas.py or 1)
+                    local width,height=0.9,0.9
+                    if ratio>1 then height=height/ratio else width=width*ratio end
+                    local icon=SMODS.create_sprite(0,0,width,height,atlas,{x=0,y=0})
+                    for _,key in ipairs({'drag','hover','click','collide'}) do
+                        if icon.states[key] then icon.states[key].can=false end
+                    end
+                    columns[#columns+1]={n=G.UIT.C,config={align='cm',minw=1.05},nodes={
+                        {n=G.UIT.O,config={object=icon,w=width,h=height}}
+                    }}
+                end
+                node.nodes={{n=G.UIT.R,config={align='cm'},nodes=columns}}
                 return
             end
         end
