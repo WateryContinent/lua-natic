@@ -3,6 +3,57 @@ local M={}
 local version_text=love.filesystem.read('portable_loader/version.txt')
 M.VERSION=version_text and version_text:match('%S+') or 'development'
 
+local function cryptid_mobile_shader(source,runtime)
+    if not source:find('MY_HIGHP_OR_MEDIUMP',1,true) then return source end
+    local name
+    for _,candidate in ipairs({'astral','glitched_b','glitched'}) do
+        if source:find('vec2%s+'..candidate..'%s*;') then name=candidate; break end
+    end
+    if not name then return source end
+
+    local function replace(before,after)
+        local pattern=before:gsub('(%W)','%%%1')
+        source=source:gsub(pattern,function() return after end)
+    end
+    if name=='astral' then
+        -- Fragment screen coordinates use backing pixels, while the pointer
+        -- can use logical points. Anchor the mobile glow to the card instead
+        -- of letting DPI or the last touch position swamp its star field.
+        replace('vec2 mouse_offset = (screen_coords.xy - mouse_screen_pos.xy)/screen_scale;',
+            'vec2 mouse_offset = vec2(0.0);')
+    elseif name=='glitched_b' then
+        -- Keep the cubic seed within useful float integer precision, and
+        -- never divide by the zero that the XOR noise can legitimately emit.
+        replace('pow(randnum, 3.)','pow(mod2(randnum, 256.), 3.)')
+        replace('mbx = (cx - 25.*sin(100./randnum))',
+            'randnum = max(randnum, 1.0/256.0);\n        mbx = (cx - 25.*sin(100./randnum))')
+        -- GLSL pow is undefined for negative bases, even with exponent 2.
+        -- The mask's sine waves and rectangle distances are often negative.
+        replace('pow(rectmask, 2.)','(rectmask * rectmask)')
+        replace('pow(sin((23.-20.*randnum*randnum)*pow(sin(sin(cy*randnum) + pow(sin(cy*randnum),2.)),2.)),2.)',
+            'lua_natic_square(sin((23.-20.*randnum*randnum)*lua_natic_square(sin(sin(cy*randnum) + lua_natic_square(sin(cy*randnum))))))')
+        source=source:gsub('(vec4%s+effect%s*%()',
+            'float lua_natic_square(float value) { return value * value; }\n\n%1',1)
+    end
+
+    -- High-precision uniforms alone do not give local noise calculations or
+    -- helper parameters high precision on GLES. Qualify those explicitly;
+    -- leave LOVE's effect/position signatures and existing uniforms intact.
+    source=source:gsub('[^\r\n]+',function(line)
+        if line:match('^%s*#') or line:match('^%s*//')
+            or line:find('MY_HIGHP_OR_MEDIUMP',1,true)
+            or line:match('%f[%w_]effect%s*%(')
+            or line:match('%f[%w_]position%s*%(') then return line end
+        for _,kind in ipairs({'float','number','vec2','vec3','vec4'}) do
+            line=line:gsub('%f[%w_]'..kind..'(%s+[%a_][%w_]*)',
+                'MY_HIGHP_OR_MEDIUMP '..kind..'%1')
+        end
+        return line
+    end)
+    runtime.log('Mobile Cryptid shader: applied precision and math fixes to '..name)
+    return source
+end
+
 local function install_mobile_shaders(runtime)
     local platform=love.system.getOS()
     if platform~='iOS' and platform~='Android' then return end
@@ -10,9 +61,15 @@ local function install_mobile_shaders(runtime)
     love.graphics.newShader=function(source,...)
         if type(source)=='string' then
             local path=source:gsub('\\\\','/')
-            if path=='resources/shaders/flame.fs' then
+            if path=='resources/shaders/flame.fs'
+                or path:match('astral%.fs$') or path:match('glitched%.fs$')
+                or path:match('glitched_b%.fs$') then
+                -- Source strings end in GLSL, not a filename. Only read paths.
+                if not source:find('[\r\n]') then
                 source=assert(love.filesystem.read(source))
+                end
             end
+            source=cryptid_mobile_shader(source,runtime)
             if source:find('MY_HIGHP_OR_MEDIUMP',1,true)
                 and source:find('PIXEL_SIZE_FAC',1,true)
                 and source:find('flame_up_vec',1,true) then
