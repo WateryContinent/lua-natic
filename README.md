@@ -10,7 +10,7 @@ Lua-natic is a Balatro mod loader, built with places where dlls can't take you i
 ## Setup
 
 You need Python 3.10+ and your own Balatro files.
-Development used Balatro 1.0.1o.
+Development used Balatro 1.0.1o, although any version should work.
 
 From this folder, run:
 
@@ -20,12 +20,11 @@ python3 installer.py
 
 Choose your game and build type, then use **arrow keys and Space** to tick mods.
 Press **Enter** to review and confirm. Use `--plain` for numbered prompts instead.
-Lua-natic and Steamodded are always included. Other mods are optional; dependencies are selected automatically.
+Lua-natic and Steamodded are always included. Other mods are optional, mod dependencies are selected automatically.
 
-The game-folder export is created at `dist/game/Lua-natic.love/`. Transfer it using your runtime's usual setup.
-Your original files aren't changed.
+If you use the game-folder export, it is created at `dist/game/Lua-natic.love/`. Transfer it using your runtime's usual setup.
 
-**Startup can take a little while**, especially with lots of mods. Give the game some time to load before closing it or trying again.
+***Your original files aren't changed.***
 
 Prefer a single command? Use `python3 installer.py --game "/path/to/Balatro.love" --download-mods core`.
 
@@ -33,24 +32,24 @@ Prefer a single command? Use `python3 installer.py --game "/path/to/Balatro.love
 
 ## Choose where it goes
 
-Exports stay beside the installer, separated by platform:
+Builds are inside of the dist, separated by platform:
 
 - Xcode: `dist/xcode/Lua-natic-iOS/`
 - Windows: `dist/windows/Lua-natic/`
 - Mac: `dist/macos/Lua-natic.app`
 - Game folder: `dist/game/Lua-natic.love/`
 
-If the selected platform folder contains files, the installer asks before clearing it. Other platforms and older exports directly under `dist` stay untouched. Legacy `--destination` and `--output` options do not change these paths.
+If the selected platform folder contains files, the installer asks before clearing it. Other platforms and older exports directly under `dist` stay untouched.
 
 ## Windows .exe
 
-The game-free Windows runtime and DLLs are bundled. Run on Windows, Mac, or Linux:
+The LÖVE runtime and DLLs are bundled. Run on Windows, Mac, or Linux:
 
 ```sh
 python3 installer.py --game "/path/to/your/game" --target windows --download-mods core
 ```
 
-Open `dist/windows/Lua-natic/Lua-natic.exe` on Windows. Keep the entire output folder together, including the DLLs. On Windows, use `py` instead of `python3` if needed.
+Open `dist/windows/Lua-natic/Lua-natic.exe` on Windows.
 
 ## Mac .app
 
@@ -64,11 +63,11 @@ Run on a Mac:
 python3 installer.py --game "/path/to/your/game" --target macos --download-mods core
 ```
 
-Open `dist/macos/Lua-natic.app`. Packaging uses a local ad-hoc signature, not Apple notarization.
+Open `dist/macos/Lua-natic.app`.
 
-### Xcode (Mac or iPhone)
+## Xcode (Mac or iPhone)
 
-Install Xcode, Node.js and CMake. Choose **iOS / Xcode workspace** in the installer, or run the command below. Setup extracts the bundled Apple source ZIP and downloads its additional native dependencies.
+Install Xcode, Choose **iOS / Xcode workspace** in the installer, or run the command below. Setup extracts the bundled Apple source zip and downloads its additional native dependencies.
 
 ```sh
 python3 installer.py --game "/path/to/your/game" --target ios --download-mods core
@@ -87,19 +86,20 @@ bash dist/xcode/Lua-natic-iOS/build.sh macos
 
 The result is in `dist/xcode/Lua-natic-iOS/build/Build/Products/Release/Lua-natic.app`. Use `bash dist/xcode/Lua-natic-iOS/build.sh ios` for an unsigned device build, or Xcode signing to install it.
 
-The bundled runtimes contain no Balatro files. See [runtime credits](runtimes/README.md).
+The bundled runtimes **do NOT** contain Balatro files. See [runtime credits](runtimes/README.md).
 
-### App names
+### Application Names
 
-The application names are fixed: `Lua-natic.exe` on Windows and `Lua-natic.app` on Mac. Game-folder output is named `Lua-natic.love`. Windows DLLs stay beside `Lua-natic.exe`.
+The application names are: `Lua-natic.exe` on Windows, `Lua-natic.app` on Mac and the Game-folder output is named `Lua-natic.love`.
 
-## Separate Cryptid saves
+> [!NOTE]
+When building for Windows, the accompanying `.dlls` files need to be kept next to the `Lua-natic.exe`
 
-Lua-natic keeps non-Cryptid saves in `luanatic` and Cryptid saves in `luanatic-cryptid` by default.
+## Running the Game, Separate Cryptid saves
 
-Enable or disable Cryptid in Mods, then restart. Mod enable/disable choices carry across; runs, progress, settings and mod configuration stay separate. A custom `--identity` is used directly for non-Cryptid saves, with `-cryptid` added for Cryptid saves.
+**Startup can take a little while**, especially with lots of mods. Give the game some time to load before closing it or trying again.
 
-New builds use these names. Existing `BalatroNative-standard`, `BalatroNative-cryptid` and older mixed saves are left untouched and are not automatically imported, so the new profiles start fresh unless you transfer your saves.
+Lua-natic keeps non-Cryptid saves in `luanatic` and Cryptid saves in `luanatic-cryptid` by default, this is done to avoid save corruption, you can enable or disable Cryptid in Mods, then restart.
 
 ## License
 
