@@ -67,6 +67,30 @@ function M.install()
         return true
     end
 
+    -- Cryptid removes popups directly in Card.move instead of using
+    -- stop_hover, and normally excludes pack cards from force_popup.
+    -- A touch-pinned description must survive that path without selecting
+    -- the card or changing the behaviour of other highlighted cards.
+    local force_popup = Card.force_popup
+    if force_popup then
+        Card.force_popup = function(self, ...)
+            if pinned and pinned.card == self and valid() then return true end
+            return force_popup(self, ...)
+        end
+    end
+    local move = Card.move
+    Card.move = function(self, ...)
+        local result = move(self, ...)
+        if pinned and pinned.card == self and valid() and self.children.h_popup then
+            -- Cryptid also enables popup collisions on every move. Keep a
+            -- pinned description passive so it cannot intercept the next tap.
+            self.children.h_popup.drag = function() end
+            passive(self.children.h_popup)
+            passive(self.children.h_popup.UIRoot)
+        end
+        return result
+    end
+
     local click = Card.click
     Card.click = function(self, ...)
         local close = pinned and pinned.card == self
