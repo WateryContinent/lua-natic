@@ -3,7 +3,6 @@
 </div>
 <div align="center">
   <p><i><b>Balatro mods, a little unhinged...</b></a></i></p>
-  <p><small>(yes i know cooltext.com to the rescue)</small></p>
 </div>
 
 Lua-natic is a Balatro mod loader, built with places where dlls can't take you in mind. No native Lovely injector needed. Please note that this repo **does NOT** include the game assets, you have to provide them.
