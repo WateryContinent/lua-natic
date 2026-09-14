@@ -32,6 +32,20 @@ function M.install(version, runtime)
     local load = love.load
     love.load = function(...)
         local result = load(...)
+        -- Mods can replace Card.draw during startup rather than wrap it.
+        -- Install the visibility gate around the final modded draw methods.
+        local draw = Card.draw
+        Card.draw = function(card, ...)
+            if not preferences.enable_menu_cards and title_card(card) then return end
+            return draw(card, ...)
+        end
+        local draw_area = CardArea.draw
+        CardArea.draw = function(area, ...)
+            if not preferences.enable_menu_cards and G.title_top and area == G.title_top then
+                return
+            end
+            return draw_area(area, ...)
+        end
         music.install(preferences, runtime)
         local attention = attention_text
         attention_text = function(args, ...)
@@ -112,11 +126,6 @@ function M.install(version, runtime)
         sync_card(self)
         update(self, ...)
         sync_card(self)
-    end
-    local draw = Card.draw
-    Card.draw = function(self, ...)
-        if not preferences.enable_menu_cards and title_card(self) then return end
-        return draw(self, ...)
     end
 
     local function logo()
