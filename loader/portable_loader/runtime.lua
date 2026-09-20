@@ -9,6 +9,9 @@ function M.install(is_thread)
     if not is_thread and fs.getInfo('portable_loader/save_profiles.lua', 'file') then
         profiles=require('portable_loader.save_profiles').select(fs)
     end
+    if not is_thread then
+        require('portable_loader.save_backups').restore_pending()
+    end
     local original={read=fs.read,load=fs.load,getInfo=fs.getInfo,getDirectoryItems=fs.getDirectoryItems,newThread=love.thread and love.thread.newThread,loadstring=loadstring,load=load}
     local aliases={}
     local function alias_path(path)

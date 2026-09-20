@@ -73,6 +73,7 @@ function M.install(version, runtime)
         require('portable_loader.backgrounds').install(runtime)
         require('portable_loader.mod_manager').install(runtime, preferences)
         main_menu.install()
+        require('portable_loader.save_backups').install()
         -- Block hidden title-card input without overwriting live state flags.
         -- Startup animations also change those flags; snapshots went stale.
         for _,name in ipairs({'collides_with_point','can_drag','hover'}) do
@@ -272,6 +273,10 @@ function M.install(version, runtime)
                     {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.3, colour = G.C.RED}}
                 }},
                 {n = G.UIT.R, config = {align = 'cm', minh = 0.15}, nodes = {}},
+                {n = G.UIT.R, config = {align = 'cm', padding = 0.08}, nodes = {
+                    UIBox_button({label = {'Save backups'}, button = 'lua_natic_backups',
+                        minw = 5.2, minh = 0.55, scale = 0.35, colour = G.C.BLUE}),
+                }},
                 text_row('Created by @WateryContinent', 0.32)
             }
         })})

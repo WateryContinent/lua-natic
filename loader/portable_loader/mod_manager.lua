@@ -183,6 +183,7 @@ function M.install(runtime, preferences)
                 end
             end
             for _, record in ipairs(prepared) do next_entries[record.id] = record end
+            require('portable_loader.save_backups').create('Before mod changes')
             library.commit(next_entries)
         end)
         if not ok then fail(err); return end
@@ -551,7 +552,7 @@ function M.install(runtime, preferences)
         if SMODS then SMODS.IN_MODS_TAB = false end
         show_mod_screen(ui.render({view = view, page = page, pages = pages,
             per_page = per_page, rows = visible, search = search, filter = filter,
-            pending_count = number_pending(), version = '0.2.5', status = status, busy = busy ~= nil,
+            pending_count = number_pending(), version = '0.2.6', status = status, busy = busy ~= nil,
             browse_source = browse_source, online_more = online_more}))
     end
 
