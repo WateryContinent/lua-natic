@@ -155,6 +155,30 @@ local function install_ios_menu_card_rendering(runtime)
     end
 end
 
+local function install_shop_rate_compatibility(runtime)
+    local create_shop_card = create_card_for_shop
+    create_card_for_shop = function(...)
+        -- A continued run can predate a newly installed consumable type.
+        -- Steamodded initializes rates for new runs, but its shop patches
+        -- assume every registered type also has a rate in restored run data.
+        local game = G and G.GAME
+        local types = SMODS and SMODS.ConsumableTypes
+        local buffer = SMODS and SMODS.ConsumableType and SMODS.ConsumableType.obj_buffer
+        if game and types and buffer then
+            for _, key in ipairs(buffer) do
+                local rate_key = key:lower() .. '_rate'
+                if game[rate_key] == nil then
+                    local definition = types[key]
+                    local rate = definition and definition.shop_rate or 0
+                    game[rate_key] = rate
+                    runtime.log('Initialized missing shop rate ' .. rate_key .. ' = ' .. tostring(rate))
+                end
+            end
+        end
+        return create_shop_card(...)
+    end
+end
+
 local function activate_mobile()
     local platform=love.system.getOS()
     if platform~='iOS' and platform~='Android' then return false end
@@ -523,6 +547,7 @@ function M.install(runtime)
     love.load=function(...)
         activate_mobile()
         load_game(...)
+        install_shop_rate_compatibility(runtime)
         require('portable_loader.joker_display_rendering').install()
         install_mobile_controls()
         -- Slot counters can retain the drawable built while their reference
