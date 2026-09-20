@@ -22,7 +22,13 @@ function M.install()
     end
 
     box.draw = function(self)
+        -- Visibility can change between the update and draw passes (flips,
+        -- collapsing, missing definitions). Never leave a blank panel behind.
+        if self._is_visible and not self:_is_visible() then return end
+        if self.has_info and not self:has_info() then return end
         if not self.states.visible then return end
+        self:_refresh_text(self.UIRoot)
+        if self._layout_dirty then self:_calculate_layout() end
         add_to_drawhash(self)
         graphics.push('all')
         graphics.setShader()

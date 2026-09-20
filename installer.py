@@ -20,23 +20,99 @@ import tempfile
 import textwrap
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlparse
+from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler, HTTPDefaultErrorHandler
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parent
-MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "tap_inspect", "mobile_buttons", "touch_input", "banner_touch", "crash_info", "joker_display_rendering", "joker_display_settings")
+MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "tap_inspect", "mobile_buttons", "touch_input", "banner_touch", "crash_info", "joker_display_rendering", "joker_display_settings", "backgrounds")
 GAME_DIRS = {"engine", "functions", "localization", "resources"}
 NATIVE_SUFFIXES = {".dll", ".dylib", ".so", ".exe", ".nro", ".nsp", ".xci"}
 MAX_DOWNLOAD = 128 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
 
 
+# ---------------------------------------------------------------------------
+# Console presentation helpers. Purely cosmetic: nothing here reads or writes
+# game/mod files, touches the network, or changes any decision the installer
+# makes. Colors are only ever applied on an interactive, capable terminal and
+# fall back to plain ASCII everywhere else (piped output, log files, dumb
+# terminals, legacy Windows consoles), so behavior for non-interactive use
+# (including `desktop.py` driving this module programmatically) is unchanged.
+# ---------------------------------------------------------------------------
+
+def _windows_ansi_ready():
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        handle = kernel.GetStdHandle(-11)
+        mode = ctypes.c_ulong()
+        if not kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        return bool(kernel.SetConsoleMode(handle, mode.value | 0x0004))
+    except (ImportError, AttributeError, OSError):
+        return False
+
+
+COLOR = bool(
+    sys.stdout.isatty()
+    and os.environ.get("NO_COLOR") is None
+    and os.environ.get("TERM") != "dumb"
+    and _windows_ansi_ready()
+)
+
+
+def _paint(code):
+    if not COLOR:
+        return lambda text: text
+    return lambda text: "\033[" + code + "m" + text + "\033[0m"
+
+
+bold = _paint("1")
+dim = _paint("2")
+red = _paint("31")
+green = _paint("32")
+yellow = _paint("33")
+cyan = _paint("36")
+
+
+def heading(text):
+    """A short, bold section title with a rule underneath sized to match."""
+    return "\n" + bold(text) + "\n" + cyan("-" * max(len(text), 8))
+
+
+def banner(title, subtitle=""):
+    line = cyan("=" * max(len(title), len(subtitle), 8))
+    parts = [line, bold(title)]
+    if subtitle:
+        parts.append(dim(subtitle))
+    parts.append(line)
+    return "\n" + "\n".join(parts)
+
+
+def note(text):
+    return dim(text)
+
+
+def good(text):
+    return green(text)
+
+
+def warn(text):
+    return yellow(text)
+
+
+def bad(text):
+    return red(text)
+
+
 LOCAL_MOD_WARNING = ('Manually added mods may work, but compatibility with Lua-natic is not guaranteed. '
            'Their dependencies are not installed automatically. Only add mods you trust; '
            'mods can execute code when the game starts.')
-LOCAL_MOD_CATALOG_IDS = {'HandyBalatro': 'Handy', 'Banner': 'banner'}
+LOCAL_MOD_CATALOG_IDS = {'HandyBalatro': 'Handy', 'Banner': 'banner', 'LN-Wildcard': 'luanatic'}
 
 
 def local_mod_metadata(source, api):
@@ -174,22 +250,23 @@ def local_mod_choose(folder, api, reserved=(), interactive=False, create=True):
     disabled = set()
     while True:
         items, notices = local_mod_scan(folder, api, reserved)
-        print('\nLocal mods: ' + str(folder))
+        print(heading('Local mods') + '\n' + note(str(folder)))
         print('Drop mod folders, ZIPs or Lua files here. Native libraries are not included.')
-        print('LOCAL_MOD_WARNING: ' + LOCAL_MOD_WARNING)
+        print(warn('! ') + LOCAL_MOD_WARNING)
         for notice in notices:
-            print('  ' + notice)
+            print('  ' + warn('! ') + notice)
         if not interactive:
             for item in items:
-                print('  ' + item['name'] + ' (' + item['version'] + ')')
+                print('  ' + good('+ ') + item['name'] + note(' (' + item['version'] + ')'))
             return items
         while True:
             if not items:
-                print('  No additional mods detected.')
+                print('  ' + note('No additional mods detected.'))
             for number, item in enumerate(items, 1):
                 mark = ' ' if item['path'] in disabled else 'x'
-                print(f" {number}. [{mark}] {item['name']} ({item['version']})")
-            answer = input('Number: tick/untick | R: rescan | A: all | N: none | Enter: continue | Q: cancel\n> ').strip().lower()
+                print(f" {number}. [{mark}] {item['name']}" + note(' (' + item['version'] + ')'))
+            print(note('R: rescan | A: all | N: none | Enter: continue | Q: cancel'))
+            answer = input(bold('Number: ') + '> ').strip().lower()
             if answer == 'r':
                 break
             if answer in ('', 'c'):
@@ -207,7 +284,7 @@ def local_mod_choose(folder, api, reserved=(), interactive=False, create=True):
                 else:
                     disabled.add(path)
             else:
-                print('Choose a listed number, R, A, N, Enter or Q.')
+                print(bad('Choose a listed number, R, A, N, Enter or Q.'))
 
 
 def local_mod_install(items, destination, api):
@@ -227,7 +304,7 @@ def local_mod_install(items, destination, api):
                 shutil.copyfile(source, target / source.name)
             existing.add(data['id'].casefold())
             records.append(dict(item, directory=data['id'], source='local'))
-            print('  Added local mod: ' + data['name'])
+            print('  ' + good('+ Added local mod: ') + data['name'])
     return records
 
 
@@ -336,11 +413,60 @@ def copy_game(source, stage):
             shutil.copyfile(original, stage / "main.lua")
 
 
-def download(url):
+class GithubRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(request, fp, code, msg, headers, newurl)
+        if redirected and urlparse(newurl).hostname != 'api.github.com':
+            redirected.remove_header('Authorization')
+        return redirected
+
+
+class GithubHTTPErrorHandler(HTTPDefaultErrorHandler):
+    def http_error_default(self, request, response, code, message, headers):
+        if urlparse(request.full_url).hostname == 'api.github.com':
+            if code in (403, 429) and (code == 429 or headers.get('X-RateLimit-Remaining') == '0'):
+                response.close()
+                raise ValueError('GitHub download limit reached. Wait before retrying. '
+                                 'Signing in with gh auth login can increase the API limit.')
+            if request.has_header('Authorization') and code in (401, 403, 404):
+                response.close()
+                if code == 401:
+                    raise ValueError('GitHub sign-in has expired or is invalid. Run gh auth login, '
+                                     'or update GH_TOKEN, then try again.')
+                raise ValueError('GitHub could not access this private mod or revision. '
+                                 'Check that your GitHub account can open the repository, '
+                                 'or deselect the mod and build without it.')
+        return super().http_error_default(request, response, code, message, headers)
+
+
+def github_token():
+    token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
+    if not token and shutil.which('gh'):
+        try:
+            result = subprocess.run(['gh', 'auth', 'token', '--hostname', 'github.com'],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode == 0:
+                token = result.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return token
+
+
+def download(url, private=False):
+    headers = {"User-Agent": "lua-natic-installer"}
+    if private:
+        if urlparse(url).hostname != 'api.github.com':
+            raise ValueError('Private downloads must use the GitHub API.')
+        token = github_token()
+        if not token:
+            raise ValueError('LN-Wildcard is private. Sign in with gh auth login, set GH_TOKEN, '
+                             'or untick LN-Wildcard and continue.')
+        headers['Authorization'] = 'Bearer ' + token
+    opener = build_opener(GithubRedirect(), GithubHTTPErrorHandler())
     for attempt in range(3):
         try:
-            request = Request(url, headers={"User-Agent": "lua-natic-installer"})
-            with urlopen(request, timeout=60) as response:
+            request = Request(url, headers=headers)
+            with opener.open(request, timeout=60) as response:
                 length = response.headers.get("Content-Length", "")
                 expected = int(length) if length.isdecimal() else None
                 if expected is not None and expected > MAX_DOWNLOAD:
@@ -355,8 +481,17 @@ def download(url):
                     if received > MAX_DOWNLOAD:
                         raise ValueError("Download exceeds the 128 MiB limit")
                     if sys.stdout.isatty() and time.monotonic() - last_update > 0.2:
-                        total = f" / {expected / 1048576:.1f} MiB" if expected else " MiB"
-                        print(f"\r  Downloading {received / 1048576:.1f}" + total + "    ", end="", flush=True)
+                        done_mib = received / 1048576
+                        if expected:
+                            fraction = min(1.0, received / expected)
+                            bar_width = 24
+                            filled = int(bar_width * fraction)
+                            bar = "#" * filled + "-" * (bar_width - filled)
+                            line = (f"\r  Downloading [{cyan(bar)}] {fraction * 100:5.1f}%  "
+                                    f"{done_mib:.1f} / {expected / 1048576:.1f} MiB    ")
+                        else:
+                            line = f"\r  Downloading... {done_mib:.1f} MiB    "
+                        print(line, end="", flush=True)
                         last_update = time.monotonic()
                 if sys.stdout.isatty():
                     print()
@@ -367,7 +502,7 @@ def download(url):
             retryable = not isinstance(error, HTTPError) or error.code in {408, 429, 500, 502, 503, 504}
             if not retryable or attempt == 2:
                 raise OSError("Download failed. Check your connection or GitHub's rate limit and try again: " + str(error)) from error
-            print(f"\n  Connection interrupted; retrying ({attempt + 2}/3)...", flush=True)
+            print("\n  " + warn(f"Connection interrupted; retrying ({attempt + 2}/3)..."), flush=True)
             time.sleep(attempt + 1)
 
 
@@ -397,12 +532,12 @@ def unpack_mod(data, destination):
                 shutil.copyfileobj(src, dst)
 
 
-def checked_mod_revision(repository, ref):
+def checked_mod_revision(repository, ref, private=False):
     # Always contact upstream, even when this ref already has a cached archive.
-    print("  Checking " + repository + " @ " + ref + "...", flush=True)
+    print("  " + note("Checking " + repository + " @ " + ref + "..."), flush=True)
     url = "https://api.github.com/repos/" + repository + "/commits/" + quote(ref, safe="")
     try:
-        result = json.loads(download(url))
+        result = json.loads(download(url, private=private))
     except OSError as error:
         raise OSError("Could not check " + repository + " @ " + ref
                       + ". Cached mods were not used without a version check. " + str(error)) from error
@@ -412,7 +547,7 @@ def checked_mod_revision(repository, ref):
     return revision
 
 
-def cached_mod_download(url, repository, revision, filename):
+def cached_mod_download(url, repository, revision, filename, private=False):
     parts = safe_parts(repository)
     if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
         raise ValueError("Invalid mod cache identity")
@@ -428,12 +563,12 @@ def cached_mod_download(url, repository, revision, filename):
                 and payload.stat().st_size <= MAX_DOWNLOAD):
             data = payload.read_bytes()
             if hashlib.sha256(data).hexdigest() == info.get("sha256"):
-                print("  Using cached " + repository + " (" + revision[:12] + ")", flush=True)
+                print("  " + good("Using cached ") + repository + note(" (" + revision[:12] + ")"), flush=True)
                 return data
     except (OSError, ValueError):
         pass
 
-    data = download(url)
+    data = download(url, private=private)
     info = dict(identity, sha256=hashlib.sha256(data).hexdigest())
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -445,7 +580,7 @@ def cached_mod_download(url, repository, revision, filename):
             os.replace(temporary / "payload", payload)
             os.replace(temporary / "metadata", metadata)
     except OSError as error:
-        print("  Could not save the mod cache; continuing with this download: " + str(error))
+        print("  " + warn("Could not save the mod cache; continuing with this download: ") + str(error))
     return data
 
 
@@ -463,10 +598,10 @@ def install_downloads(selection, mods_dir):
         destination = mods_dir / item["directory"]
         destination.mkdir()
         repo = item["repository"]
-        print(f"  [{position}/{len(entries)}] " + item.get("label", item["directory"]), flush=True)
+        print(f"  {cyan(f'[{position}/{len(entries)}]')} " + bold(item.get("label", item["directory"])), flush=True)
         record = dict(item)
         if "tree" in item:
-            print("  Checking " + repo + " source tree...", flush=True)
+            print("  " + note("Checking " + repo + " source tree..."), flush=True)
             url = "https://api.github.com/repos/" + repo + "/git/trees/" + item["tree"] + "?recursive=1"
             tree = json.loads(download(url))
             if tree.get("truncated"):
@@ -498,10 +633,10 @@ def install_downloads(selection, mods_dir):
                 encoding="utf-8",
             )
         else:
-            revision = checked_mod_revision(repo, item["ref"])
+            revision = checked_mod_revision(repo, item["ref"], private=item.get('private', False))
             record["resolved_commit"] = revision
             url = "https://api.github.com/repos/" + repo + "/tarball/" + revision
-            data = cached_mod_download(url, repo, revision, "source.tar.gz")
+            data = cached_mod_download(url, repo, revision, "source.tar.gz", private=item.get('private', False))
             unpack_mod(data, destination)
             record["sha256"] = hashlib.sha256(data).hexdigest()
         records.append(record)
@@ -604,12 +739,42 @@ def configure_amulet(mod, stage, report):
     report.append({"file": str(numbers.relative_to(stage)), "ffi_optional": True})
 
 
+def patch_steam(source):
+    """Replace the known desktop bootstrap, not arbitrary Steam references."""
+    pattern = re.compile(
+        r"(?m)^[ \t]*--Steam integration\s*\n[ \t]*local os = love\.system\.getOS\(\)"
+        r".*?^[ \t]*G\.STEAM = st\s*\n[ \t]*else\s*\n[ \t]*end", re.S)
+    replacement = '''\t-- Lua-natic: Steam is optional in the standalone runtime.
+    G.STEAM = nil
+    do
+        local ok, steam = pcall(require, 'luasteam')
+        if ok and type(steam) == 'table' and type(steam.init) == 'function'
+            and type(steam.shutdown) == 'function' then
+            local initialized, ready = pcall(steam.init, steam)
+            if initialized and ready then
+                steam.send_control = {last_sent_time = -200, last_sent_stage = -1, force = false}
+                G.STEAM = steam
+            end
+        end
+    end'''
+    source, count = pattern.subn(lambda _: replacement, source, count=1)
+    if not count and re.search(r"require\s*(?:\(\s*)?['\"]luasteam['\"]", source) and 'Steam is optional' not in source:
+        raise ValueError('Unrecognised Steam startup block. Please provide this game version before building it.')
+    source = re.sub(r'if G\.STEAM then G\.STEAM:shutdown\(\) end',
+                    'if G.STEAM and type(G.STEAM.shutdown) == "function" then G.STEAM:shutdown() end', source)
+    return source, count
+
+
 def configure(stage, identity, target=None):
     report = []
     loader = stage / "portable_loader"
     loader.mkdir(exist_ok=True)
     shutil.copyfile(ROOT / "VERSION", loader / "version.txt")
     shutil.copyfile(stage / "main.lua", loader / "base_main.lua")
+    original = loader / 'base_main.lua'
+    patched, steam_changes = patch_steam(original.read_text(encoding='utf-8'))
+    original.write_text(patched, encoding='utf-8')
+    report.append({'file': 'portable_loader/base_main.lua', 'optional_steam_bootstrap': steam_changes})
     report.append({"file": "portable_loader/base_main.lua", "https_imports_guarded": protect_imports(loader / "base_main.lua", "https")})
     http = stage / "engine" / "http_manager.lua"
     if http.is_file():
@@ -623,6 +788,9 @@ def configure(stage, identity, target=None):
             "local portable_original_conf = love.conf\n"
             "function love.conf(t)\n"
             "    if portable_original_conf then portable_original_conf(t) end\n"
+            "    t.title = 'Lua-natic'\n"
+            "    t.window = t.window or {}\n"
+            "    t.window.title = 'Lua-natic'\n"
             "    t.identity = '" + identity + "'\n"
             "    t.appendidentity = true\n"
             "end\n"
@@ -696,18 +864,18 @@ def resolve_mods(selection, entries):
 def choose_mods_plain(initial, entries):
     selected = resolve_mods(initial, entries)
     while True:
-        print("\nLua-natic setup\n")
-        print("    [x] Lua-natic loader (required)")
+        print(heading("Lua-natic setup"))
+        print("    [x] " + bold("Lua-natic loader") + note(" (required)"))
         for number, item in enumerate(entries, 1):
             name = item["directory"]
             label = item.get("label", name)
             if name == "Steamodded":
-                label += " (required)"
+                label += note(" (required)")
             mark = "x" if name in selected else " "
             print(f" {number:2}. [{mark}] {label}")
-        print("\nEnter a number to tick/untick. Dependencies are selected automatically.")
-        print("a = all | n = no mods | c = continue | q = cancel")
-        choice = input("> ").strip().lower()
+        print(note("\nEnter a number to tick/untick. Dependencies are selected automatically."))
+        print(note("a = all | n = no mods | c = continue | q = cancel"))
+        choice = input(bold("> ")).strip().lower()
         if choice == "q":
             raise SystemExit(0)
         if choice == "c":
@@ -719,18 +887,18 @@ def choose_mods_plain(initial, entries):
             selected = {"Steamodded"}
             continue
         if not choice.isdecimal() or not 1 <= int(choice) <= len(entries):
-            print("Choose one of the numbers shown, or a/n/c/q.")
+            print(bad("Choose one of the numbers shown, or a/n/c/q."))
             continue
         name = entries[int(choice) - 1]["directory"]
         if name == "Steamodded":
-            print("Steamodded is required by Lua-natic and cannot be unticked.")
+            print(warn("Steamodded is required by Lua-natic and cannot be unticked."))
             continue
         if name in selected:
             remaining = selected - {name}
             dependents = [other for other in sorted(remaining)
                           if name in resolve_mods([other], entries)]
             if dependents:
-                print("Required by " + ", ".join(dependents) + "; untick those first.")
+                print(warn("Required by " + ", ".join(dependents) + "; untick those first."))
             else:
                 selected = remaining
         else:
@@ -738,7 +906,7 @@ def choose_mods_plain(initial, entries):
             selected = resolve_mods(selected | {name}, entries)
             added = selected - previous - {name}
             if added:
-                print("Also selected: " + ", ".join(sorted(added)))
+                print(note("Also selected: " + ", ".join(sorted(added))))
 
 
 def terminal_keys_available():
@@ -800,22 +968,24 @@ def choose_mods(initial, entries, plain=False):
     try:
         while True:
             print("\033[H\033[2J", end="")
-            print("LUA-NATIC " + installer_version() + "  /  3. Choose mods\n" + "-" * width)
-            print("    [x] Lua-natic loader (always included)\n")
+            print(bold("LUA-NATIC " + installer_version()) + note("  /  Step 3 - Choose mods"))
+            print(cyan("-" * width))
+            print("    [x] " + bold("Lua-natic loader") + note(" (always included)") + "\n")
             for index, item in enumerate(entries):
                 mark = "x" if item["directory"] in selected else " "
-                pointer = ">" if index == current else " "
+                pointer = bold(cyan(">")) if index == current else " "
                 label = item.get("label", item["directory"])
                 if item["directory"] == "Steamodded":
-                    label += " (required)"
+                    label += note(" (required)")
                 print(f" {pointer} [{mark}] {label}")
             item = entries[current]
-            print("\n" + textwrap.fill(item.get("description", item.get("label", item["directory"])), width))
+            print("\n" + note(textwrap.fill(item.get("description", item.get("label", item["directory"])), width)))
             print("Requires: " + (", ".join(item.get("requires", [])) or "Lua-natic"))
             print(f"\n{len(selected)} mods selected. Downloads begin only after confirmation.")
-            print("Up/Down: move | Space: tick | Enter: continue")
-            print("A: all | N: none | R: core preset | Q: cancel")
-            print(textwrap.fill(notice, width), flush=True)
+            print(note("Up/Down: move | Space: tick | Enter: continue"))
+            print(note("A: all | N: none | R: core preset | Q: cancel"))
+            wrapped_notice = textwrap.fill(notice, width) if notice else ""
+            print(warn(wrapped_notice) if notice else wrapped_notice, flush=True)
             key = read_menu_key()
             notice = ""
             if key in {"up", "k"}:
@@ -832,7 +1002,7 @@ def choose_mods(initial, entries, plain=False):
                 selected = {"Steamodded"}
             elif key == "r":
                 selected = resolve_mods([item["directory"] for item in entries
-                                         if item["directory"] in {"Steamodded", "Cryptid", "Amulet"}], entries)
+                                         if item["directory"] in {"LN-Wildcard", "Steamodded", "Cryptid", "Amulet"}], entries)
             elif key == " ":
                 name = entries[current]["directory"]
                 if name == "Steamodded":
@@ -856,8 +1026,8 @@ def choose_mods(initial, entries, plain=False):
 
 
 def prompt_path(label, default=None):
-    suffix = f" [{default}]" if default else ""
-    raw = input(label + suffix + ": ").strip()
+    suffix = note(f" [{default}]") if default else ""
+    raw = input(bold(label) + suffix + ": ").strip()
     if not raw:
         if default is None:
             raise ValueError("Please enter a path")
@@ -941,16 +1111,16 @@ def planned_mods(args):
 
 
 def print_plan(args):
-    print("\n4. Review\n" + "-" * 48)
-    print("Game:    " + str(args.game.expanduser().resolve()))
-    print("Output:  " + str(args.output.expanduser().resolve()))
-    print("Saves:   " + args.identity + " (existing saves are not copied or deleted)")
-    print("Loader:  Lua-natic " + installer_version() + " (required)")
+    print(heading("Step 4 - Review"))
+    print(bold("Game:    ") + str(args.game.expanduser().resolve()))
+    print(bold("Output:  ") + str(args.output.expanduser().resolve()))
+    print(bold("Saves:   ") + args.identity + note(" (existing saves are not copied or deleted)"))
+    print(bold("Loader:  ") + "Lua-natic " + installer_version() + note(" (required)"))
     if args.mods_dir:
-        print("Mods:    local folder " + str(args.mods_dir))
+        print(bold("Mods:    ") + "local folder " + str(args.mods_dir))
     else:
         entries = planned_mods(args)
-        print("Mods:    " + (", ".join(item.get("label", item["directory"]) for item in entries) or "none"))
+        print(bold("Mods:    ") + (", ".join(item.get("label", item["directory"]) for item in entries) or "none"))
     command = [sys.executable, str(ROOT / "installer.py"), "--game", str(args.game.expanduser().resolve()),
                "--output", str(args.output.expanduser().resolve()), "--identity", args.identity]
     if args.mods_dir:
@@ -959,24 +1129,26 @@ def print_plan(args):
         names = [item["directory"] for item in planned_mods(args)]
         if names:
             command += ["--select-mods"] + names
-    print("\nSame setup without the menu:")
-    print(subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command))
-    print("\nYour original stays untouched. Do not publish the generated game folder.")
+    print(note("\nSame setup without the menu:"))
+    print(dim(subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)))
+    print(warn("\nYour original stays untouched. Do not publish the generated game folder."))
 
 
 def interactive_setup(args):
     if args.mods_dir:
         require_local_steamodded(args.mods_dir.expanduser().resolve())
-    print("\nLUA-NATIC " + installer_version() + "\nA fresh modded copy. Your original stays yours.")
-    print("\n1. Choose your game\nPaste a path, or drag the game folder into this terminal.")
+    print(banner("LUA-NATIC " + installer_version(), "A fresh modded copy. Your original stays yours."))
+    print(heading("Step 1 - Choose your game"))
+    print("Paste a path, or drag the game folder into this terminal.")
     while True:
         try:
             args.game = prompt_path("Game folder, .love archive, or .app", args.game)
             validate_game_path(args.game.expanduser().resolve())
             break
         except ValueError as error:
-            print("  " + str(error))
-    print("\n2. Choose an output folder\nUse a new folder; existing folders are never overwritten.")
+            print("  " + bad(str(error)))
+    print(heading("Step 2 - Choose an output folder"))
+    print("Use a new folder; existing folders are never overwritten.")
     while True:
         try:
             args.output = prompt_path("Output", args.output)
@@ -985,9 +1157,9 @@ def interactive_setup(args):
         except ValueError as error:
             if args.mods_dir and not args.mods_dir.expanduser().is_dir():
                 raise
-            print("  " + str(error))
+            print("  " + bad(str(error)))
     if args.mods_dir:
-        print("Lua-natic is required. Using local mods from: " + str(args.mods_dir))
+        print(note("Lua-natic is required. Using local mods from: ") + str(args.mods_dir))
     else:
         registry = json.loads((ROOT / "cache" / "mods" / "mod-sources.json").read_text(encoding="utf-8"))
         entries = registry["core"] + registry["extras"]
@@ -1001,8 +1173,8 @@ def interactive_setup(args):
     print_plan(args)
     if args.dry_run:
         return
-    if input("Create this game folder? [y/N]: ").strip().lower() not in {"y", "yes"}:
-        print("Cancelled. No files changed.")
+    if input(bold("Create this game folder? [y/N]: ")).strip().lower() not in {"y", "yes"}:
+        print(note("Cancelled. No files changed."))
         raise SystemExit(0)
 
 
@@ -1015,8 +1187,8 @@ if __name__ == "__main__":
     try:
         main()
     except (KeyboardInterrupt, EOFError):
-        print("\nSetup cancelled.", file=sys.stderr)
+        print("\n" + warn("Setup cancelled."), file=sys.stderr)
         sys.exit(130)
     except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile) as error:
-        print("Setup failed: " + str(error), file=sys.stderr)
+        print(bad("Setup failed: ") + str(error), file=sys.stderr)
         sys.exit(1)

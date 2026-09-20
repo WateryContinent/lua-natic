@@ -1,4 +1,4 @@
--- Touch inspection stays separate from selection and transaction gestures.
+-- Keep descriptions open without replacing the game's modded card selection.
 local M = {}
 
 function M.install()
@@ -56,21 +56,19 @@ function M.install()
         end
     end
 
-    function M.is_inspect_only(card)
-        return eligible(card) and (card.area == G.pack_cards or card.area == G.jokers
-            or card.area == G.consumeables or card.area == G.shop_jokers
-            or card.area == G.shop_booster or card.area == G.shop_vouchers)
+    function M.can_inspect(card)
+        return eligible(card)
     end
     function M.tap(card)
-        if not M.is_inspect_only(card) then return false end
+        if not M.can_inspect(card) then return false end
         if pinned and pinned.card == card and valid() then M.dismiss() else M.show(card) end
         return true
     end
 
     -- Cryptid removes popups directly in Card.move instead of using
     -- stop_hover, and normally excludes pack cards from force_popup.
-    -- A touch-pinned description must survive that path without selecting
-    -- the card or changing the behaviour of other highlighted cards.
+    -- A touch-pinned description must survive that path independently of
+    -- selection and without changing other highlighted cards.
     local force_popup = Card.force_popup
     if force_popup then
         Card.force_popup = function(self, ...)

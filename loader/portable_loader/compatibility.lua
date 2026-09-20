@@ -197,7 +197,6 @@ local function install_mobile_controls()
     end
     require('portable_loader.touch_input').install()
     require('portable_loader.banner_touch').install()
-    require('portable_loader.joker_display_rendering').install()
     require('portable_loader.joker_display_settings').install()
 end
 
@@ -492,6 +491,7 @@ function M.install(runtime)
     love.load=function(...)
         activate_mobile()
         load_game(...)
+        require('portable_loader.joker_display_rendering').install()
         install_mobile_controls()
         -- Slot counters can retain the drawable built while their reference
         -- was nil. Refresh that cache without changing the actual slot limits.

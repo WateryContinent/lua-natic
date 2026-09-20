@@ -1,5 +1,6 @@
 {
   "core": [
+    {"directory": "LN-Wildcard", "label": "Lua-natic: Wildcard", "description": "Extra Jokers, relics, a deck and a seal. Requires access to the private GitHub repository.", "repository": "WateryContinent/LN-Wildcard", "ref": "main", "private": true, "requires": ["Steamodded"]},
     {"directory": "Steamodded", "description": "Mod framework and in-game mod settings. Pinned to 26.829.0 with early dependency checks.", "repository": "Steamodded/smods", "ref": "26.829.0"},
     {"directory": "Cryptid", "description": "Unbalanced cards and mechanics. Pinned to 0.5.16d with Amulet big-number support.", "repository": "SpectralPack/Cryptid", "ref": "v0.5.16d", "requires": ["Steamodded", "Amulet"]},
     {"directory": "Amulet", "label": "Amulet", "description": "Replaces Talisman for large scores and compatibility with newer Cryptid. Pinned to 3.6.0.", "repository": "frostice482/amulet", "ref": "3.6.0", "requires": ["Steamodded"], "compatibility_warning": "Amulet replaces the old Talisman installation. Cross-platform Lua-natic compatibility has not yet been established for this version. Existing Talisman saves are not converted."}

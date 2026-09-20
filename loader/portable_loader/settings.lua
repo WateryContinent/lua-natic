@@ -28,6 +28,13 @@ function M.install(version, runtime)
         return title_card(card) and (not preferences.enable_menu_cards
             or message == localize('k_nope_ex'))
     end
+    -- Silence only hidden decorative card transitions, not normal game SFX.
+    for _,name in ipairs({'start_dissolve','start_materialize'}) do
+        local original = Card[name]
+        Card[name] = function(card, colours, silent, ...)
+            return original(card, colours, silent or (title_card(card) and not preferences.enable_menu_cards), ...)
+        end
+    end
     -- Install after startup so mod-provided sound and feedback hooks are retained.
     local load = love.load
     love.load = function(...)
@@ -47,6 +54,18 @@ function M.install(version, runtime)
             return draw_area(area, ...)
         end
         music.install(preferences, runtime)
+        require('portable_loader.backgrounds').install(runtime)
+        -- Block hidden title-card input without overwriting live state flags.
+        -- Startup animations also change those flags; snapshots went stale.
+        for _,name in ipairs({'collides_with_point','can_drag','hover'}) do
+            local original = Card[name]
+            if original then
+                Card[name] = function(card, ...)
+                    if not preferences.enable_menu_cards and title_card(card) then return false end
+                    return original(card, ...)
+                end
+            end
+        end
         local attention = attention_text
         attention_text = function(args, ...)
             if args and quiet_title_feedback(args.major, args.text) then return end
@@ -64,41 +83,20 @@ function M.install(version, runtime)
         end
         return result
     end
-    local hidden = setmetatable({}, {__mode = 'k'})
     local status = {text = ''}
     local platform = love.system.getOS()
     platform = ({['OS X'] = 'macOS', ['Nintendo Switch'] = 'Switch'})[platform] or platform
 
-    local function sync_card(card)
-        if not card.states then return end
-        if not preferences.enable_menu_cards and title_card(card) then
-            if not hidden[card] then
-                local previous = {no_ui = card.no_ui, interactions = {}}
-                for _, key in ipairs({'drag', 'hover', 'click', 'collide'}) do
-                    if card.states[key] then previous.interactions[key] = {can = card.states[key].can} end
-                end
-                hidden[card] = previous
-            end
-            -- Title cards start invisible and are revealed by a delayed
-            -- animation. Do not snapshot or override that native state:
-            -- restoring its initial false value makes enabling cards fail.
-            -- Card.draw below suppresses rendering while this option is off.
-            card.no_ui = true
-            for key in pairs(hidden[card].interactions) do
-                if card.states[key] then card.states[key].can = false end
-            end
-        elseif hidden[card] then
-            card.no_ui = hidden[card].no_ui
-            for key, state in pairs(hidden[card].interactions) do
-                if card.states[key] then card.states[key].can = state.can end
-            end
-            hidden[card] = nil
-        end
-    end
     local function sync_title()
-        for card in pairs(hidden) do sync_card(card) end
-        if G.title_top then
-            for _, card in ipairs(G.title_top.cards or {}) do sync_card(card) end
+        if G.title_top and not preferences.enable_menu_cards then
+            for _,card in ipairs(G.title_top.cards or {}) do
+                title_card(card)
+                card:stop_hover()
+                if G.CONTROLLER.dragging.target == card then
+                    G.CONTROLLER.dragging.target = nil
+                    card.states.drag.is = false
+                end
+            end
         end
     end
     local function save()
@@ -123,9 +121,7 @@ function M.install(version, runtime)
     local update = Card.update
     Card.update = function(self, ...)
         title_card(self)
-        sync_card(self)
         update(self, ...)
-        sync_card(self)
     end
 
     local function logo()
@@ -218,6 +214,8 @@ function M.install(version, runtime)
                 create_toggle({label = 'Lua-natic title logo', ref_table = preferences,
                     ref_value = 'enable_title_logo', callback = save}),
                 UIBox_button({label = {'Music themes'}, button = 'lua_natic_music_settings',
+                    minw = 5, colour = G.C.BLUE}),
+                UIBox_button({label = {'Backgrounds'}, button = 'lua_natic_backgrounds',
                     minw = 5, colour = G.C.BLUE}),
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.04}, nodes = {
                     {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.3, colour = G.C.RED}}

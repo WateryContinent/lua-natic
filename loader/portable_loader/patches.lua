@@ -148,13 +148,23 @@ end
 function M:pattern(source,entry)
     local spec,patterns=entry.spec,entry.pattern
     if entry.literal_hint and not source:find(entry.literal_hint,1,true) then return source,0 end
-    local raw=lines(source); local offsets={}; local pos=1
-    for i,line in ipairs(raw) do offsets[i]=pos; pos=pos+#line+1 end
-    offsets[#raw+1]=#source+1
+    -- Consecutive misses inspect the same source. Reuse its line index and
+    -- trimmed text until a successful patch produces a different string.
+    local cache=self._line_cache
+    if not cache or cache.source~=source then
+        local raw,offsets,trimmed,pos=lines(source),{},{},1
+        for i,line in ipairs(raw) do
+            offsets[i]=pos; pos=pos+#line+1; trimmed[i]=trim(line)
+        end
+        offsets[#raw+1]=#source+1
+        cache={source=source,raw=raw,offsets=offsets,trimmed=trimmed}
+        self._line_cache=cache
+    end
+    local raw,offsets=cache.raw,cache.offsets
     local edits={}; local i=1; local found=0
     while i<=#raw-#patterns+1 do
         local ok=true
-        for j,pat in ipairs(patterns) do if not trim(raw[i+j-1]):match(pat) then ok=false; break end end
+        for j,pat in ipairs(patterns) do if not cache.trimmed[i+j-1]:match(pat) then ok=false; break end end
         if ok then
             found=found+1
             if not spec.times or #edits<spec.times then
@@ -241,6 +251,7 @@ function M:apply(name,source,register)
             else applied=applied+1 end
         end
     end
+    self._line_cache=nil
     source=source:gsub('{{lovely:([%w_]+)}}',function(key) return self.vars[key] or '{{lovely:'..key..'}}' end)
     self.log(('Applied %d patches to %s in %.3fs'):format(applied,name,clock()-started))
     return source

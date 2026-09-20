@@ -66,6 +66,7 @@ base_main.lua
 !/branding.py
 !/loader/portable_loader/branding.lua
 !/loader/portable_loader/settings.lua
+!/loader/portable_loader/backgrounds.lua
 !/loader/portable_loader/music.lua
 !/loader/portable_loader/save_profiles.lua
 !/assets/

@@ -35,27 +35,39 @@ function M.install()
             or card.area == G.consumeables or card.area == G.shop_jokers
             or card.area == G.shop_booster or card.area == G.shop_vouchers)
     end
+    local function action_kinds(node, card)
+        local config = node.config or {}
+        local button, check = config.button, config.func
+        local known = config.ref_table == card and (actions[button] or checks[check]) or false
+        -- A custom callback has no corresponding built-in drag target. Keep
+        -- that control, including mixed panels with both native and mod actions.
+        local custom = button and not actions[button]
+            or (config.ref_table == card and check and not checks[check] and not actions[button])
+        for _, child in pairs(node.nodes or node.children or {}) do
+            local child_known, child_custom = action_kinds(child, card)
+            known, custom = known or child_known, custom or child_custom
+        end
+        return known, custom
+    end
     local function hide_card_buttons(card)
         if not card_actions(card) or not card.children then return end
         for _, key in ipairs({'use_button', 'sell_button', 'buy_button', 'buy_and_use_button'}) do
-            hide(card.children[key])
+            local box = card.children[key]
+            if box and box.UIRoot then
+                local known, custom = action_kinds(box.UIRoot, card)
+                if known and not custom then hide(box) end
+            end
         end
-    end
-    local function contains_action(node, card)
-        local config = node.config or {}
-        if config.ref_table == card and (actions[config.button] or checks[config.func]) then return true end
-        for _, child in pairs(node.nodes or {}) do
-            if contains_action(child, card) then return true end
-        end
-        return false
     end
     local init = UIBox.init
     UIBox.init = function(self, args, ...)
         local result = init(self, args, ...)
         local config = args and args.config
         local card = config and (config.parent or config.major)
-        if card and card.is and card:is(Card) and card_actions(card)
-            and args.definition and contains_action(args.definition, card) then hide(self) end
+        if card and card.is and card:is(Card) and card_actions(card) and args.definition then
+            local known, custom = action_kinds(args.definition, card)
+            if known and not custom then hide(self) end
+        end
         return result
     end
     local update = Card.update

@@ -208,6 +208,8 @@ def package_game(game, temporary, target, root, icon='cryptid-1'):
                     continue
                 if parts[1] in ('.', '..'):
                     raise ValueError('Invalid runtime archive path.')
+                if parts[1].casefold() in {'lovec.exe', 'love.ico', 'game.ico'}:
+                    continue
                 with packed.open(member) as source, (result / parts[1]).open('wb') as dest:
                     shutil.copyfileobj(source, dest)
         engine = result / 'love.exe'
@@ -249,6 +251,41 @@ def package_game(game, temporary, target, root, icon='cryptid-1'):
 
 
 def main(api):
+    import traceback
+
+    root = Path(api.__file__).resolve().parent
+    try:
+        if (root / 'dist').is_symlink():
+            raise ValueError('The dist folder is a symbolic link. Use a normal folder next '
+                             'to the installer so rebuilding cannot affect another location.')
+        return _main(api)
+    except (KeyboardInterrupt, EOFError):
+        print('\nBuild cancelled.')
+        raise SystemExit(130)
+    except Exception as error:
+        report = traceback.format_exc()
+        # Never include environment tokens in the diagnostic file or output.
+        import os
+        message = str(error)
+        for name in ('GH_TOKEN', 'GITHUB_TOKEN'):
+            token = os.environ.get(name)
+            if token:
+                report = report.replace(token, '[redacted]')
+                message = message.replace(token, '[redacted]')
+        print('\nBuild failed: ' + message)
+        log = root / 'cache' / 'installer-last-error.txt'
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(report, encoding='utf-8')
+        except OSError:
+            print('Could not save the installer error log.')
+        else:
+            print('Error log: ' + str(log))
+        print('Your original game has not been modified.')
+        raise SystemExit(1)
+
+
+def _main(api):
     parser = argparse.ArgumentParser(description='Create a Lua-natic game folder, desktop app, or iOS Xcode workspace.')
     parser.add_argument('--version', action='version', version=api.installer_version())
     parser.add_argument('--target', choices=NAMES, default='folder')
@@ -288,7 +325,7 @@ def main(api):
     if interactive and not sys.stdin.isatty():
         parser.error('Use --game when running without a terminal. Output is created under dist/ beside the installer.')
     if interactive:
-        print(f'Lua-natic {api.installer_version()}\nYour original game will stay untouched.\n')
+        print(api.banner('LUA-NATIC ' + api.installer_version(), 'Build your game'))
         if '--target' not in sys.argv:
             print('1. Game folder (Switch or Linux)\n2. Windows .exe and DLLs\n3. Mac .app\n4. iOS / Xcode workspace')
             while True:
@@ -387,21 +424,21 @@ def main(api):
         temporary = Path(temporary_path)
         game = temporary / 'game'
         game.mkdir()
-        print('\n1/3 Copying your game...')
+        print(api.heading('1/3 Copying your game'))
         api.copy_game(source, game)
         for name in ('main.lua', 'game.lua', 'conf.lua', *api.GAME_DIRS):
             if not (game / name).exists():
                 raise ValueError(f'Game input is missing {name}.')
         mod_output = game / 'mods'
         mod_output.mkdir()
-        print('2/3 Preparing mods...')
+        print(api.heading('2/3 Preparing mods'))
         records = []
         if mods:
             api.copy_tree(mods, mod_output)
         else:
             records = api.install_downloads([e['directory'] for e in entries if e['directory'] in selected], mod_output)
         local_records = api.local_mod_install(local_selection, mod_output, api)
-        print('3/3 Installing Lua-natic and packaging...')
+        print(api.heading('3/3 Installing Lua-natic and packaging'))
         changes = api.configure(game, args.identity, args.target)
         install_artwork(root, game, args.icon)
         report = {'format': 1, 'loader_version': api.installer_version(), 'save_identity': args.identity,

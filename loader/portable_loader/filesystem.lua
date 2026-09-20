@@ -23,7 +23,42 @@ function M.new(fs,compile,profiles)
         return clean((cwd=='' and '' or cwd..'/')..path)
     end
     local function overlay(path) return 'portable_config/'..path end
+    local asset_paths={}
+    local function asset_path(path)
+        -- Loose folders on common Mac/Windows filesystems tolerate different
+        -- capitalization; archive paths do not. Limit that compatibility to
+        -- mod assets so config files, Lua modules and save identities retain
+        -- their existing path semantics.
+        if not path:lower():match('^mods/[^/]+/assets/') or fs.getInfo(path) then return path end
+        local cached=asset_paths[path]
+        if cached and fs.getInfo(cached) then return cached end
+        asset_paths[path]=nil
+        local parent=''
+        for part in path:gmatch('[^/]+') do
+            local candidate=(parent=='' and '' or parent..'/')..part
+            if fs.getInfo(candidate) then
+                parent=candidate
+            else
+                if parent~='' and not fs.getInfo(parent,'directory') then return path end
+                local match
+                for _,name in ipairs(fs.getDirectoryItems(parent)) do
+                    if name:lower()==part:lower() then
+                        -- Do not choose arbitrarily when two assets differ
+                        -- only by case. The caller must use the exact name.
+                        if match then return path end
+                        match=name
+                    end
+                end
+                if not match then return path end
+                parent=(parent=='' and '' or parent..'/')..match
+            end
+        end
+        asset_paths[path]=parent
+        return parent
+    end
     local function selected(path)
+        if path:match('^mods/') and fs.getInfo(overlay(path),'file') then return overlay(path) end
+        path=asset_path(path)
         if path:match('^mods/') and fs.getInfo(overlay(path),'file') then return overlay(path) end
         return path
     end
@@ -54,7 +89,7 @@ function M.new(fs,compile,profiles)
         if info and (not filter or info.type==filter) then return info end
     end
     function nfs.getDirectoryItems(path)
-        local items=fs.getDirectoryItems(resolve(path)); table.sort(items,function(a,b) return a:lower()<b:lower() end); return items
+        local items=fs.getDirectoryItems(asset_path(resolve(path))); table.sort(items,function(a,b) return a:lower()<b:lower() end); return items
     end
     function nfs.getDirectoryItemsInfo(path,filter)
         local out={}
