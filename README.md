@@ -9,6 +9,7 @@
 
 - Install, update and manage mods in-game, then apply changes and restart.
 - Touch controls for buying, selling and selecting cards on mobile.
+- Optional mobile shortcuts for deselecting, sorting, playing, discarding and rerolling, with movable and resizable buttons.
 - Custom music and backgrounds, with saved background presets.
 - Automatic save backups before mod changes, plus manual backups and restore from Settings.
 - Named mod profiles: save an enabled-mod selection and switch it from Lua-natic Settings.

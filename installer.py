@@ -30,7 +30,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parent
-MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "tap_inspect", "mobile_buttons", "touch_input", "banner_touch", "crash_info", "joker_display_rendering", "joker_display_settings", "backgrounds", "mod_storage", "mod_archive", "mod_network", "mod_worker", "mod_manager", "mod_manager_ui", "mod_json", "main_menu", "user_data", "save_backups", "mod_profiles")
+MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "tap_inspect", "mobile_buttons", "touch_input", "banner_touch", "crash_info", "joker_display_rendering", "joker_display_settings", "backgrounds", "mod_storage", "mod_archive", "mod_network", "mod_worker", "mod_manager", "mod_manager_ui", "mod_json", "main_menu", "user_data", "save_backups", "mod_profiles", "shortcuts")
 GAME_DIRS = {"engine", "functions", "localization", "resources"}
 NATIVE_SUFFIXES = {".dll", ".dylib", ".so", ".exe", ".nro", ".nsp", ".xci"}
 MAX_DOWNLOAD = 128 * 1024 * 1024
