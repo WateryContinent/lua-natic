@@ -221,8 +221,7 @@ function M.install(version, runtime)
                     {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.3, colour = G.C.RED}}
                 }},
                 {n = G.UIT.R, config = {align = 'cm', minh = 0.15}, nodes = {}},
-                text_row('Created by @WateryContinent', 0.32),
-                text_row('(yes i know cool text to the rescue)', 0.25, {1, 1, 1, 0.45})
+                text_row('Created by @WateryContinent', 0.32)
             }
         })})
     end

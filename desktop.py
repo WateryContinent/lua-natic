@@ -250,6 +250,88 @@ def package_game(game, temporary, target, root, icon='cryptid-1'):
     return app
 
 
+_raw_rmtree = shutil.rmtree
+_active_build = None
+
+
+class BuildTransaction:
+    """Retain the previous platform output until its replacement is complete."""
+
+    def __init__(self, dist):
+        self.dist = Path(dist).resolve()
+        self.backups = {}
+        self.previous = None
+
+    def __enter__(self):
+        global _active_build
+        self.previous, _active_build = _active_build, self
+        return self
+
+    def stage(self, path):
+        from uuid import uuid4
+
+        path = Path(path)
+        if path.is_symlink():
+            raise ValueError('Refusing to replace a linked build folder: ' + str(path))
+        path = path.resolve()
+        if path.parent != self.dist or path.name.startswith('.') or path in self.backups:
+            return False
+        backup = self.dist / ('.lua-natic-previous-' + uuid4().hex)
+        path.rename(backup)
+        self.backups[path] = backup
+        return True
+
+    def restore(self):
+        from uuid import uuid4
+
+        failures = []
+        for path, backup in reversed(list(self.backups.items())):
+            partial = None
+            try:
+                if path.exists() or path.is_symlink():
+                    partial = self.dist / ('.lua-natic-incomplete-' + uuid4().hex)
+                    path.rename(partial)
+                backup.rename(path)
+            except OSError as error:
+                failures.append(str(backup) + ': ' + str(error))
+                continue
+            if partial:
+                try:
+                    if partial.is_symlink():
+                        partial.unlink()
+                    else:
+                        _raw_rmtree(partial)
+                except OSError:
+                    print('Incomplete build kept at: ' + str(partial))
+        if failures:
+            raise RuntimeError('Could not restore the previous build automatically. '
+                               'The backup was kept at:\n' + '\n'.join(failures))
+        if self.backups:
+            print('Previous build restored.')
+
+    def __exit__(self, kind, error, trace):
+        global _active_build
+        _active_build = self.previous
+        if kind is not None:
+            self.restore()
+            return False
+        if any(not path.is_dir() for path in self.backups):
+            self.restore()
+            raise RuntimeError('The replacement build was not created. The previous build was restored.')
+        for backup in self.backups.values():
+            try:
+                _raw_rmtree(backup)
+            except OSError:
+                print('Build complete. Previous build kept at: ' + str(backup))
+        return False
+
+
+def remove_build_path(path, *args, **kwargs):
+    if _active_build and Path(path).exists() and _active_build.stage(path):
+        return
+    return _raw_rmtree(path, *args, **kwargs)
+
+
 def main(api):
     import traceback
 
@@ -258,7 +340,8 @@ def main(api):
         if (root / 'dist').is_symlink():
             raise ValueError('The dist folder is a symbolic link. Use a normal folder next '
                              'to the installer so rebuilding cannot affect another location.')
-        return _main(api)
+        with BuildTransaction(root / 'dist'):
+            return _main(api)
     except (KeyboardInterrupt, EOFError):
         print('\nBuild cancelled.')
         raise SystemExit(130)
@@ -266,7 +349,10 @@ def main(api):
         report = traceback.format_exc()
         # Never include environment tokens in the diagnostic file or output.
         import os
+        import errno
         message = str(error)
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            message = 'Not enough disk space to finish the build. Free space on the destination drive and try again.'
         for name in ('GH_TOKEN', 'GITHUB_TOKEN'):
             token = os.environ.get(name)
             if token:
@@ -415,7 +501,7 @@ def _main(api):
         if input(f'Delete EVERYTHING in {platform_dist} and rebuild this platform? [y/N]: ').strip().lower() not in ('y', 'yes'):
             print('Cancelled. Existing files kept.')
             return
-        shutil.rmtree(platform_dist)
+        remove_build_path(platform_dist)
     elif interactive and input('Create it here? [y/N]: ').strip().lower() not in ('y', 'yes'):
         print('Cancelled. No output created.')
         return

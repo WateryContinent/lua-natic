@@ -8,6 +8,80 @@ function M.install()
     M.installed = true
 
     local graphics = love.graphics
+    -- Font/scale changes can replace a DynaText drawable without changing its
+    -- string. The lightweight renderer otherwise keeps the old drawable.
+    local refresh_text = box._refresh_text
+    box._refresh_text = function(self, node)
+        local object = node.config and node.config.object
+        if node.UIT == G.UIT.T and node._drawable
+            and node._drawable:getFont() ~= self:_font(node).FONT then
+            node._text, node._source_width, node._drawable = nil, nil, nil
+        elseif node.UIT == G.UIT.O and object then
+            local focused = object.strings and object.strings[object.focused_string or 1]
+            if focused then
+                local font = focused.font or object.font or G.LANG.font
+                local scale = (object.scale or 1) * (focused.entry_scale or 1)
+                if node._font ~= font or node._object_scale ~= scale
+                    or (object.joker_display_lightweight and node._drawable ~= object.drawable) then
+                    node._text, node._source_width = nil, nil
+                    if not object.joker_display_lightweight then node._drawable = nil end
+                end
+            end
+        end
+        return refresh_text(self, node)
+    end
+
+    -- Draw stepped corners with rectangles, not a concave polygon whose fill
+    -- depends on the graphics backend's triangulation.
+    local function panel(x, y, w, h, config)
+        local resolution = config.render_res or config.res or
+            (math.min(w, h) > 3.5 and 0.8 or math.min(w, h) > 0.3 and 0.6 or 0.15)
+        local corner = math.min(4 * resolution / G.TILESIZE, w / 2, h / 2)
+        graphics.rectangle('fill', x + corner, y, math.max(0, w - 2 * corner), h)
+        graphics.rectangle('fill', x, y + corner, w, math.max(0, h - 2 * corner))
+        graphics.rectangle('fill', x + corner / 2, y + corner / 2,
+            math.max(0, w - corner), math.max(0, h - corner))
+    end
+    local draw_node = box._draw_node
+    box._draw_node = function(self, node, pass)
+        if node.states and node.states.visible == false then return end
+        local config = node.config
+        local object = config and config.object
+        if node.UIT == G.UIT.O and not node._drawable and object and object.draw and object.VT then
+            if pass ~= 'shapes' and not object.REMOVED and (not object.states or object.states.visible ~= false) then
+                local vt, parallax = object.VT, object.layered_parallax
+                local w, h = vt.w or 0, vt.h or 0
+                if w > 0 and h > 0 then
+                    object.VT = {x = 0, y = 0, w = w, h = h, r = 0, scale = 1}
+                    object.layered_parallax = {x = 0, y = 0}
+                    graphics.push('all')
+                    graphics.translate(node.T.x, node.T.y)
+                    local tile = G.TILESCALE * G.TILESIZE
+                    graphics.scale(node.T.w / w / tile, node.T.h / h / tile)
+                    local ok, err = pcall(object.draw, object)
+                    graphics.pop()
+                    object.VT, object.layered_parallax = vt, parallax
+                    if not ok then error(err, 0) end
+                end
+            end
+        elseif (node.UIT == G.UIT.C or node.UIT == G.UIT.R) and config.colour and config.r then
+            if pass ~= 'text' and (config.colour[4] or 1) > 0.01 then
+                graphics.setColor(JokerDisplay.get_display_colour(config.colour))
+                panel(node.T.x, node.T.y, node.T.w, node.T.h, config)
+            end
+        else
+            return draw_node(self, node, pass)
+        end
+        for _, child in ipairs(node.children or {}) do self:_draw_node(child, pass) end
+    end
+    box._draw_contents = function(self, width, height, pass)
+        if pass ~= 'text' then
+            graphics.setColor(self.UIRoot.config.colour or G.C.CLEAR)
+            if self.UIRoot.config.r then panel(0, 0, width, height, self.UIRoot.config)
+            else graphics.rectangle('fill', 0, 0, width, height) end
+        end
+        self:_draw_node(self.UIRoot, pass)
+    end
     local update_canvas = box._update_canvas
     box._update_canvas = function(self, ...)
         graphics.push('all')
