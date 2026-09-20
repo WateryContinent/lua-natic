@@ -267,7 +267,7 @@ function M.install(runtime)
         local index = 1
         for i, id in ipairs(ids) do if id == selected then index = i end end
         G.FUNCS.overlay_menu({definition = create_UIBox_generic_options({
-            back_func = 'lua_natic_preferences', contents = {
+            back_func = 'lua_natic_settings', contents = {
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.15}, nodes = {
                     {n = G.UIT.T, config = {text = 'Backgrounds', scale = 0.65, colour = G.C.WHITE}}
                 }},
