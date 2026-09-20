@@ -255,37 +255,46 @@ function M.install(version, runtime)
     G.FUNCS.lua_natic_preferences = function()
         status.text = ''
         G.SETTINGS.paused = true
+        local function preference(args)
+            args.w = 4.8
+            args.scale = 0.34
+            local toggle = create_toggle(args)
+            toggle.config.padding = 0.04
+            return toggle
+        end
         G.FUNCS.overlay_menu({definition = create_UIBox_generic_options({
             back_func = 'lua_natic_settings',
             contents = {
-                {n = G.UIT.R, config = {align = 'cm', padding = 0.08, minw = 6.5}, nodes = {
-                    {n = G.UIT.O, config = {object = logo()}}
+                {n = G.UIT.R, config = {align = 'cm', padding = 0.04, minw = 5.4}, nodes = {
+                    {n = G.UIT.T, config = {text = 'Settings', scale = 0.55, colour = G.C.UI.TEXT_LIGHT, shadow = true}}
                 }},
-                text_row('Version ' .. version .. ' - ' .. platform, 0.4),
-                {n = G.UIT.R, config = {align = 'cm', minh = 0.2}, nodes = {}},
-                create_toggle({label = 'Enable menu cards', ref_table = preferences,
+                text_row('Version ' .. version .. ' - ' .. platform, 0.3),
+                {n = G.UIT.R, config = {align = 'cm', minh = 0.08}, nodes = {}},
+                preference({label = 'Enable menu cards', ref_table = preferences,
                     ref_value = 'enable_menu_cards', callback = save}),
-                create_toggle({label = 'Lua-natic title logo', ref_table = preferences,
+                preference({label = 'Lua-natic title logo', ref_table = preferences,
                     ref_value = 'enable_title_logo', callback = save}),
-                create_toggle({label = 'Use Steamodded mod view', ref_table = preferences,
+                preference({label = 'Use Steamodded mod view', ref_table = preferences,
                     ref_value = 'use_smods_mod_view', callback = save}),
-                create_toggle({label = 'Use classic main menu', ref_table = main_menu.preferences,
+                preference({label = 'Use classic main menu', ref_table = main_menu.preferences,
                     ref_value = 'classic', callback = main_menu.save}),
+                {n = G.UIT.R, config = {align = 'cm', padding = 0.02}, nodes = {
+                    {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.27, colour = G.C.RED}}
+                }},
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.04}, nodes = {
-                    {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.3, colour = G.C.RED}}
+                    {n = G.UIT.C, config = {align = 'cm', padding = 0.04}, nodes = {
+                        UIBox_button({label = {'Save backups'}, button = 'lua_natic_backups',
+                            minw = 2.5, minh = 0.55, scale = 0.33, colour = G.C.BLUE}),
+                    }},
+                    {n = G.UIT.C, config = {align = 'cm', padding = 0.04}, nodes = {
+                        UIBox_button({label = {'Mod profiles'}, button = 'lua_natic_mod_profiles',
+                            minw = 2.5, minh = 0.55, scale = 0.33, colour = G.C.GREEN}),
+                    }},
                 }},
-                {n = G.UIT.R, config = {align = 'cm', minh = 0.15}, nodes = {}},
-                {n = G.UIT.R, config = {align = 'cm', padding = 0.08}, nodes = {
-                    UIBox_button({label = {'Save backups'}, button = 'lua_natic_backups',
-                        minw = 2.5, minh = 0.55, scale = 0.35, colour = G.C.BLUE}),
-                    UIBox_button({label = {'Mod profiles'}, button = 'lua_natic_mod_profiles',
-                        minw = 2.5, minh = 0.55, scale = 0.35, colour = G.C.GREEN}),
-                }},
-                {n = G.UIT.R, config = {align = 'cm', padding = 0.08}, nodes = {
+                {n = G.UIT.R, config = {align = 'cm', padding = 0.04}, nodes = {
                     UIBox_button({label = {'Mobile shortcuts'}, button = 'lua_natic_shortcuts',
                         minw = 5.2, minh = 0.55, scale = 0.35, colour = G.C.ORANGE}),
                 }},
-                text_row('Created by @WateryContinent', 0.32)
             }
         })})
     end

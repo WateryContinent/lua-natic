@@ -31,7 +31,7 @@ local function apple(url)
             local text = send('void *(*)(void *, void *, const char *)', objc.objc_getClass('NSString'), 'stringWithUTF8String:', value)
             send('void (*)(void *, void *, void *, void *)', request, 'setValue:forHTTPHeaderField:', text, key)
         end
-        header('User-Agent', 'Lua-natic/0.2.11')
+        header('User-Agent', 'Lua-natic/0.2.12')
         header('Accept', 'application/vnd.github+json')
         send('void (*)(void *, void *, double)', request, 'setTimeoutInterval:', 90)
         local response, failure = ffi.new('void *[1]'), ffi.new('void *[1]')
@@ -113,7 +113,7 @@ local function request(host, path)
         if platform == 'OS X' or platform == 'iOS' then return apple(url) end
         if platform == 'Windows' then return windows(path, host) end
         if platform == 'Linux' then
-            local pipe = assert(io.popen("curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --user-agent 'Lua-natic/0.2.11' --connect-timeout 15 --max-time 120 --max-filesize 134217728 '" .. url .. "'", 'r'))
+            local pipe = assert(io.popen("curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --user-agent 'Lua-natic/0.2.12' --connect-timeout 15 --max-time 120 --max-filesize 134217728 '" .. url .. "'", 'r'))
             local chunks, size = {}, 0
             while true do
                 local chunk = pipe:read(65536)
