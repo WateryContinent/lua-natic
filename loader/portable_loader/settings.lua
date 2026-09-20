@@ -214,7 +214,7 @@ function M.install(version, runtime)
         }}
         G.SETTINGS.paused = true
         G.FUNCS.overlay_menu({definition = create_UIBox_generic_options({
-            back_func = 'lua_natic_settings', contents = contents
+            back_func = 'lua_natic_preferences', contents = contents
         })})
     end
     G.FUNCS.lua_natic_settings = function()
@@ -222,6 +222,30 @@ function M.install(version, runtime)
         G.SETTINGS.paused = true
         G.FUNCS.overlay_menu({definition = create_UIBox_generic_options({
             back_func = 'options',
+            contents = {
+                {n = G.UIT.R, config = {align = 'cm', padding = 0.08, minw = 6.5}, nodes = {
+                    {n = G.UIT.O, config = {object = logo()}}
+                }},
+                text_row('Version ' .. version .. ' - ' .. platform, 0.4),
+                {n = G.UIT.R, config = {align = 'cm', minh = 0.2}, nodes = {}},
+                {n = G.UIT.R, config = {align = 'cm', padding = 0.08}, nodes = {
+                    UIBox_button({label = {'Settings'}, button = 'lua_natic_preferences',
+                        minw = 5.2, minh = 0.8, scale = 0.45, colour = G.C.BLUE})
+                }},
+                {n = G.UIT.R, config = {align = 'cm', padding = 0.08}, nodes = {
+                    UIBox_button({label = {'Mods'}, button = 'lua_natic_mod_manager',
+                        minw = 5.2, minh = 0.7, scale = 0.4, colour = G.C.BOOSTER})
+                }},
+                {n = G.UIT.R, config = {align = 'cm', minh = 0.15}, nodes = {}},
+                text_row('Created by @WateryContinent', 0.32)
+            }
+        })})
+    end
+    G.FUNCS.lua_natic_preferences = function()
+        status.text = ''
+        G.SETTINGS.paused = true
+        G.FUNCS.overlay_menu({definition = create_UIBox_generic_options({
+            back_func = 'lua_natic_settings',
             contents = {
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.08, minw = 6.5}, nodes = {
                     {n = G.UIT.O, config = {object = logo()}}
@@ -237,9 +261,8 @@ function M.install(version, runtime)
                 create_toggle({label = 'Use classic main menu', ref_table = main_menu.preferences,
                     ref_value = 'classic', callback = main_menu.save}),
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.06}, nodes = {
-                    UIBox_button({label = {'Music'}, button = 'lua_natic_music_settings', minw = 2.0, minh = 0.65, scale = 0.32, col = true, colour = G.C.BLUE}),
-                    UIBox_button({label = {'Backgrounds'}, button = 'lua_natic_backgrounds', minw = 2.0, minh = 0.65, scale = 0.32, col = true, colour = G.C.BLUE}),
-                    UIBox_button({label = {'Mods'}, button = 'lua_natic_mod_manager', minw = 2.0, minh = 0.65, scale = 0.32, col = true, colour = G.C.BLUE}),
+                    UIBox_button({label = {'Music'}, button = 'lua_natic_music_settings', minw = 3.05, minh = 0.65, scale = 0.32, col = true, colour = G.C.BLUE}),
+                    UIBox_button({label = {'Backgrounds'}, button = 'lua_natic_backgrounds', minw = 3.05, minh = 0.65, scale = 0.32, col = true, colour = G.C.BLUE}),
                 }},
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.04}, nodes = {
                     {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.3, colour = G.C.RED}}
