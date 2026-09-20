@@ -17,7 +17,9 @@ function M.install(runtime)
     if M.installed then return end
     M.installed = true
     -- RGB triples, speed, swirl, pixel density, contrast, detail iterations.
-    local standard = {0.18, 0.4, 0.28, 0.06, 0.12, 0.12, 0.02, 0.05, 0.04, 1, 0.3, 700, 1, 5}
+    local red, blue = G.C.RED, G.C.BLUE
+    local standard = {red[1], red[2], red[3], blue[1], blue[2], blue[3],
+        0.6 * 79 / 255, 0.6 * 99 / 255, 0.6 * 103 / 255, 1, 0.4, 700, 1, 5}
     local builtins = {
         standard = standard,
         luanatic = {0.85, 0.035, 0.02, 0.015, 0.012, 0.015, 1, 0.72, 0.04, 1, 0.4, 700, 1.2, 5},
@@ -34,7 +36,9 @@ function M.install(runtime)
     limits[10], limits[11], limits[12], limits[13], limits[14] =
         {0, 3}, {0, 1}, {64, 1400}, {0.5, 3}, {1, 5}
     local selected, custom, status = 'standard', {}, {text = ''}
-    local editor, shader, failed, elapsed = nil, nil, false, 0
+    -- Skip the startup flash, as Balatro does when opening its main menu.
+    -- Every preset shares this clock instead of inheriting a mod's uniforms.
+    local editor, shader, failed, elapsed = nil, nil, false, 12
     local shield_until = 0
     local data = love.filesystem.read(path)
     if data then
@@ -74,18 +78,27 @@ function M.install(runtime)
 
     local function get_shader()
         if shader or failed then return shader end
-        local source, err = love.filesystem.read('resources/shaders/background.fs')
+        local source, err = love.filesystem.read('resources/shaders/splash.fs')
         if source then
             local count
             source, count = source:gsub('#define%s+PIXEL_SIZE_FAC%s+[%d%.]+',
                 'extern number lua_natic_pixels;\nextern number lua_natic_detail;\n'
+                .. 'extern number lua_natic_contrast;\n'
                 .. '#define PIXEL_SIZE_FAC max(32.0, lua_natic_pixels)', 1)
             if count == 1 then
                 source, count = source:gsub('(for%s*%(%s*int%s+i%s*=%s*0%s*;%s*i%s*<%s*5%s*;%s*i%+%+%s*%)%s*{)',
                     '%1\nif (float(i) >= lua_natic_detail) break;', 1)
                 if count == 1 then
-                    local ok, result = pcall(love.graphics.newShader, source)
-                    if ok then shader = result else err = result end
+                    local colour_count, contrast_count
+                    source, colour_count = source:gsub('#define%s+BLACK[^\r\n]*',
+                        'extern vec4 colour_3;\n#define BLACK colour_3', 1)
+                    source, contrast_count = source:gsub('return%s+ret_col',
+                        'ret_col.rgb = clamp((ret_col.rgb - vec3(0.5)) * lua_natic_contrast'
+                        .. ' + vec3(0.5), 0.0, 1.0);\nreturn ret_col', 1)
+                    if colour_count == 1 and contrast_count == 1 then
+                        local ok, result = pcall(love.graphics.newShader, source)
+                        if ok then shader = result else err = result end
+                    else err = 'Background colour definitions were not recognised.' end
                 else err = 'Background detail loop was not recognised.' end
             else err = 'Background pixel size definition was not recognised.' end
         end
@@ -104,9 +117,10 @@ function M.install(runtime)
             if shader:hasUniform(name) then shader:send(name, value) end
         end
         send('time', elapsed)
-        send('spin_time', elapsed)
-        send('spin_amount', values[11])
-        send('contrast', values[13])
+        send('vort_speed', values[11])
+        send('mid_flash', 0)
+        send('vort_offset', 0)
+        send('lua_natic_contrast', values[13])
         send('lua_natic_pixels', values[12])
         send('lua_natic_detail', values[14])
         for i = 1, 3 do
@@ -118,9 +132,23 @@ function M.install(runtime)
     local draw_shader = Sprite.draw_shader
     Sprite.draw_shader = function(self, name, shadow, send, no_tilt, other, ms, mr, mx, my, custom_shader, tilt_shadow)
         if self == G.SPLASH_BACK and (name == 'background' or name == 'splash')
-            and selected ~= 'standard' and G.STATE ~= G.STATES.SPLASH and get_shader() then
-            uniforms(custom[selected] or builtins[selected])
-            return draw_shader(self, shader_key, shadow, nil, no_tilt, other, ms, mr, mx, my, true, tilt_shadow)
+            and G.STATE ~= G.STATES.SPLASH
+            and (selected ~= 'standard' or G.STAGE == G.STAGES.MAIN_MENU) then
+            if get_shader() then
+                uniforms(custom[selected] or builtins[selected])
+                return draw_shader(self, shader_key, shadow, nil, no_tilt, other, ms, mr, mx, my, true, tilt_shadow)
+            end
+            -- Even if custom shader compilation is unavailable, Standard must
+            -- not silently become Cryptid's menu. Set every vanilla uniform.
+            if G.STAGE == G.STAGES.MAIN_MENU then
+                local vanilla = {
+                    {name = 'time', val = elapsed}, {name = 'vort_speed', val = 0.4},
+                    {name = 'colour_1', val = {standard[1], standard[2], standard[3], 1}},
+                    {name = 'colour_2', val = {standard[4], standard[5], standard[6], 1}},
+                    {name = 'mid_flash', val = 0}, {name = 'vort_offset', val = 0},
+                }
+                return draw_shader(self, 'splash', shadow, vanilla, no_tilt, other, ms, mr, mx, my, true, tilt_shadow)
+            end
         end
         return draw_shader(self, name, shadow, send, no_tilt, other, ms, mr, mx, my, custom_shader, tilt_shadow)
     end
