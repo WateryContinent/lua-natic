@@ -341,10 +341,22 @@ end
 
 local function screen(rows, back)
     if status ~= '' then rows[#rows + 1] = text_row(status:sub(1, 80), 0.25) end
+    local previous = G.OVERLAY_MENU
+    local refresh = previous and previous.lua_natic_shortcuts
+    local jiggle = G.ROOM and G.ROOM.jiggle
     G.SETTINGS.paused = true
-    G.FUNCS.overlay_menu({definition = create_UIBox_generic_options({
-        back_func = back or 'lua_natic_shortcuts', contents = rows,
-    })})
+    G.FUNCS.overlay_menu({
+        definition = create_UIBox_generic_options({
+            back_func = back or 'lua_natic_shortcuts', contents = rows,
+        }),
+        config = refresh and {align = 'cm', offset = {x = 0, y = 0}, major = G.ROOM_ATTACH, bond = 'Weak'} or nil,
+    })
+    G.OVERLAY_MENU.lua_natic_shortcuts = true
+    if refresh then
+        G.OVERLAY_MENU:align_to_major()
+        G.OVERLAY_MENU:hard_set_VT()
+        if G.ROOM then G.ROOM.jiggle = jiggle end
+    end
 end
 
 local function mutate(callback, next_screen)
