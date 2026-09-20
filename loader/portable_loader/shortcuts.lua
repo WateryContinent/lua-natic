@@ -207,14 +207,21 @@ local function activate(target)
 end
 
 local function intercept(name, a, b, c, d, e)
-    if name == 'focus' and not a then capture = nil; cancel_game_touch(); return false end
-    if name == 'resize' then capture = nil; return false end
+    if (name == 'focus' or name == 'visible') and not a then
+        capture = nil
+        cancel_game_touch()
+        return false
+    end
+    if name == 'resize' then capture = nil; cancel_game_touch(); return false end
     if editing and name == 'keypressed' and a == 'escape' then finish_edit(false); return true end
     local touch = name == 'touchpressed' or name == 'touchmoved' or name == 'touchreleased'
     local mouse = name == 'mousepressed' or name == 'mousemoved' or name == 'mousereleased'
     if not touch and not mouse then return false end
     local synthetic = mouse and ((name == 'mousemoved' and e) or (name ~= 'mousemoved' and d))
-    if synthetic and (capture or now() < suppress_mouse_until) then cancel_game_touch(); return true end
+    -- SDL may send the synthetic mouse press before touchpressed. Never let
+    -- that duplicate own the gesture: its release must not strand a capture.
+    -- Do not cancel the native touch queue here; it may belong to a game card.
+    if synthetic and (visible() or capture or now() < suppress_mouse_until) then return true end
     if not visible() then capture = nil; return false end
     local pointer, x, y = touch and a or 'mouse', touch and b or a, touch and c or b
     local pressed = name == 'touchpressed' or name == 'mousepressed'
@@ -232,7 +239,7 @@ local function intercept(name, a, b, c, d, e)
     end
     if capture and pointer == capture.pointer then
         local target = capture.target
-        if editing and type(target) == 'number' and not released then
+        if editing and type(target) == 'number' then
             local button = editing.buttons[target]
             local rect = rectangle(button)
             local sx, sy, w, h = safe_area()
@@ -249,6 +256,24 @@ local function intercept(name, a, b, c, d, e)
     end
     if editing then cancel_game_touch(); return true end
     return false
+end
+
+local function release_stale_capture()
+    if not capture then return end
+    local down = false
+    if capture.pointer == 'mouse' then
+        down = love.mouse.isDown(1)
+    else
+        for _, id in ipairs(love.touch.getTouches()) do
+            if id == capture.pointer then down = true; break end
+        end
+    end
+    -- A cancelled touch can disappear without a release event (for example
+    -- during an iOS system gesture). Clear ownership without activating it.
+    if not down then
+        capture = nil
+        cancel_game_touch()
+    end
 end
 
 local function pixel_box(rect, colour, down)
@@ -441,6 +466,7 @@ function M.install()
     local update = love.update
     love.update = function(...)
         hook()
+        release_stale_capture()
         if update then return update(...) end
     end
 end

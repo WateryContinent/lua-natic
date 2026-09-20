@@ -591,7 +591,7 @@ function M.install(runtime, preferences)
         if SMODS then SMODS.IN_MODS_TAB = false end
         show_mod_screen(ui.render({view = view, page = page, pages = pages,
             per_page = per_page, rows = visible, search = search, filter = filter,
-            pending_count = number_pending(), version = '0.2.9', status = status, busy = busy ~= nil,
+            pending_count = number_pending(), version = '0.2.10', status = status, busy = busy ~= nil,
             browse_source = browse_source, online_more = online_more}))
     end
 
