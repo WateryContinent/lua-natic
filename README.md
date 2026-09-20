@@ -11,6 +11,7 @@
 - Touch controls for buying, selling and selecting cards on mobile.
 - Custom music and backgrounds, with saved background presets.
 - Automatic save backups before mod changes, plus manual backups and restore from Settings.
+- Named mod profiles: save an enabled-mod selection and switch it from Lua-natic Settings.
 - Separate standard and Cryptid saves.
 
 Lua-natic is a Balatro mod loader, built with places where dlls can't take you in mind. No native Lovely injector needed. Please note that this repo **does NOT** include the game assets, you have to provide them.

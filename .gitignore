@@ -105,3 +105,4 @@ base_main.lua
 
 !loader/portable_loader/user_data.lua
 !loader/portable_loader/save_backups.lua
+!loader/portable_loader/mod_profiles.lua

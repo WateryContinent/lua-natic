@@ -166,6 +166,45 @@ function M.install(runtime, preferences)
         end
     end
 
+    function M.profile_busy()
+        return busy ~= nil or next(pending) ~= nil
+    end
+
+    function M.profile_mods()
+        local selection = {}
+        for id, record in pairs(mods) do
+            selection[id] = record.enabled ~= false and not record.off_in_mods
+        end
+        return selection
+    end
+
+    function M.queue_profile(selection)
+        assert(not M.profile_busy(), 'Apply or discard pending mod changes first')
+        assert(G.STAGE == G.STAGES.MAIN_MENU, 'Return to the main menu before switching mod profiles')
+        for id, enabled in pairs(selection) do
+            if enabled then
+                assert(mods[id] or id == 'Steamodded' or id == 'Lovely', 'Install the missing mod first: ' .. id)
+                assert(not (mods[id] and mods[id].off_in_mods), 'Enable this mod in its mod settings first: ' .. id)
+            end
+        end
+        local previous = pending
+        pending = {}
+        local ok, err = pcall(function()
+            for id, record in pairs(mods) do
+                if id ~= 'Steamodded' and id ~= 'Lovely' then
+                    local enabled = selection[id] == true
+                    if enabled ~= (record.enabled ~= false) then
+                        pending[id] = {op = enabled and 'enable' or 'disable', id = id, name = record.name or id}
+                    end
+                end
+            end
+            validate_dependencies()
+        end)
+        if not ok then pending = previous; error(err) end
+        status = next(pending) and 'Profile queued. Review changes, then Apply & Restart.' or 'This profile is already active.'
+        show()
+    end
+
     local function finish(prepared)
         local ok, err = pcall(function()
             local next_entries = library.clone()
@@ -552,7 +591,7 @@ function M.install(runtime, preferences)
         if SMODS then SMODS.IN_MODS_TAB = false end
         show_mod_screen(ui.render({view = view, page = page, pages = pages,
             per_page = per_page, rows = visible, search = search, filter = filter,
-            pending_count = number_pending(), version = '0.2.6', status = status, busy = busy ~= nil,
+            pending_count = number_pending(), version = '0.2.7', status = status, busy = busy ~= nil,
             browse_source = browse_source, online_more = online_more}))
     end
 
