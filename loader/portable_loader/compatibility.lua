@@ -54,23 +54,55 @@ local function cryptid_mobile_shader(source,runtime)
     return source
 end
 
-local function install_mobile_shaders(runtime)
+local function install_shader_compatibility(runtime)
     local platform=love.system.getOS()
-    if platform~='iOS' and platform~='Android' then return end
+    local mobile=platform=='iOS' or platform=='Android'
     local new_shader=love.graphics.newShader
     love.graphics.newShader=function(source,...)
         if type(source)=='string' then
             local path=source:gsub('\\\\','/')
-            if path=='resources/shaders/flame.fs'
-                or path:match('astral%.fs$') or path:match('glitched%.fs$')
-                or path:match('glitched_b%.fs$') then
+            if path=='resources/shaders/vortex.fs'
+                or (mobile and (path=='resources/shaders/flame.fs'
+                    or path:match('astral%.fs$') or path:match('glitched%.fs$')
+                    or path:match('glitched_b%.fs$'))) then
                 -- Source strings end in GLSL, not a filename. Only read paths.
                 if not source:find('[\r\n]') then
                 source=assert(love.filesystem.read(source))
                 end
             end
-            source=cryptid_mobile_shader(source,runtime)
-            if source:find('MY_HIGHP_OR_MEDIUMP',1,true)
+            if mobile then source=cryptid_mobile_shader(source,runtime) end
+            if source:find('vortex_amt',1,true) and source:find('effectRadius',1,true)
+                and source:find('transform_projection',1,true) then
+                -- Sprite vertices are texture-local, whereas love_ScreenSize
+                -- is in backing pixels. Warp projected coordinates so the
+                -- centre remains correct on desktop as well as mobile,
+                -- including Retina and canvas transforms. Reversed
+                -- smoothstep edges are undefined across graphics backends.
+                source=[[
+extern float vortex_amt;
+#ifdef VERTEX
+vec4 position(mat4 transform_projection, vec4 vertex_position)
+{
+    vec4 projected = transform_projection * vertex_position;
+    vec2 size = max(love_ScreenSize.xy, vec2(1.0));
+    float diagonal = length(size);
+    vec2 uv = projected.xy / projected.w * vec2(1.0, -1.0) * size * 0.5 / diagonal;
+    float effectRadius = max(0.001, 1.6 - 0.05 * vortex_amt);
+    float effectAngle = 0.5 + 0.15 * vortex_amt;
+    float distance_from_center = length(uv * vec2(size.x / size.y, 1.0));
+    float influence = 1.0 - smoothstep(0.0, effectRadius, distance_from_center);
+    float turn = effectAngle * influence;
+    float sine = sin(turn);
+    float cosine = cos(turn);
+    vec2 warped = vec2(uv.x * cosine - uv.y * sine, uv.x * sine + uv.y * cosine);
+    projected.xy = warped * vec2(1.0, -1.0) * (2.0 * diagonal) / size * projected.w;
+    return projected;
+}
+#endif
+]]
+                runtime.log('Vortex ('..platform..'): using projected coordinates and defined falloff')
+            end
+            if mobile and source:find('MY_HIGHP_OR_MEDIUMP',1,true)
                 and source:find('PIXEL_SIZE_FAC',1,true)
                 and source:find('flame_up_vec',1,true) then
                 local count=0
@@ -480,7 +512,7 @@ function M.install(runtime)
     if love.filesystem.getInfo('portable_loader/branding.lua') then
         require('portable_loader.branding').install()
     end
-    install_mobile_shaders(runtime)
+    install_shader_compatibility(runtime)
     install_ios_menu_card_rendering(runtime)
     install_menu(runtime)
     if love.filesystem.getInfo('portable_loader/settings.lua') then

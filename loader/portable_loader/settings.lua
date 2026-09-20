@@ -9,7 +9,9 @@ function M.install(version, runtime)
     -- The new opt-in starts disabled, including when upgrading the old setting.
     local preferences = {enable_menu_cards = saved and saved:match('enable_menu_cards=true') ~= nil or false}
     preferences.enable_title_logo = not (saved and saved:match('enable_title_logo=false'))
+    preferences.use_smods_mod_view = saved and saved:match('use_smods_mod_view=true') ~= nil or false
     local music = require('portable_loader.music')
+    local main_menu = require('portable_loader.main_menu')
     local valid_music = {}
     for _, option in ipairs(music.options) do valid_music[option.id] = true end
     for _, area in ipairs(music.contexts) do
@@ -28,17 +30,31 @@ function M.install(version, runtime)
         return title_card(card) and (not preferences.enable_menu_cards
             or message == localize('k_nope_ex'))
     end
-    -- Silence only hidden decorative card transitions, not normal game SFX.
+    -- Menu cards may materialize before CardArea.emplace assigns their area.
+    -- Silence their transitions without muting cards in a run or collection.
     for _,name in ipairs({'start_dissolve','start_materialize'}) do
         local original = Card[name]
         Card[name] = function(card, colours, silent, ...)
-            return original(card, colours, silent or (title_card(card) and not preferences.enable_menu_cards), ...)
+            local menu = G.STAGES and G.STAGE == G.STAGES.MAIN_MENU and not G.OVERLAY_MENU
+            local decorative = title_card(card) or (menu and G.title_top and not card.area)
+            return original(card, colours, silent or decorative, ...)
         end
     end
     -- Install after startup so mod-provided sound and feedback hooks are retained.
     local load = love.load
     love.load = function(...)
         local result = load(...)
+        -- The menu intro also plays these directly in delayed events, outside
+        -- start_materialize/start_dissolve. Keep music and ordinary UI sounds.
+        local sound = play_sound
+        play_sound = function(code, ...)
+            if G.STAGES and G.STAGE == G.STAGES.MAIN_MENU and not G.OVERLAY_MENU
+                and type(code) == 'string' and (code == 'whoosh1' or code == 'whoosh2'
+                    or code:match('^crumple%d+$') or code:match('^magic_crumple%d+$')) then
+                return
+            end
+            return sound(code, ...)
+        end
         -- Mods can replace Card.draw during startup rather than wrap it.
         -- Install the visibility gate around the final modded draw methods.
         local draw = Card.draw
@@ -55,6 +71,8 @@ function M.install(version, runtime)
         end
         music.install(preferences, runtime)
         require('portable_loader.backgrounds').install(runtime)
+        require('portable_loader.mod_manager').install(runtime, preferences)
+        main_menu.install()
         -- Block hidden title-card input without overwriting live state flags.
         -- Startup animations also change those flags; snapshots went stale.
         for _,name in ipairs({'collides_with_point','can_drag','hover'}) do
@@ -106,7 +124,8 @@ function M.install(version, runtime)
         local ok, err = love.filesystem.createDirectory('portable_loader')
         if ok then
             local lines = {'enable_menu_cards=' .. tostring(preferences.enable_menu_cards),
-                'enable_title_logo=' .. tostring(preferences.enable_title_logo)}
+                'enable_title_logo=' .. tostring(preferences.enable_title_logo),
+                'use_smods_mod_view=' .. tostring(preferences.use_smods_mod_view)}
             for _, area in ipairs(music.contexts) do
                 local key = 'music_' .. area.key
                 lines[#lines + 1] = key .. '=' .. preferences[key]
@@ -213,10 +232,15 @@ function M.install(version, runtime)
                     ref_value = 'enable_menu_cards', callback = save}),
                 create_toggle({label = 'Lua-natic title logo', ref_table = preferences,
                     ref_value = 'enable_title_logo', callback = save}),
-                UIBox_button({label = {'Music themes'}, button = 'lua_natic_music_settings',
-                    minw = 5, colour = G.C.BLUE}),
-                UIBox_button({label = {'Backgrounds'}, button = 'lua_natic_backgrounds',
-                    minw = 5, colour = G.C.BLUE}),
+                create_toggle({label = 'Use Steamodded mod view', ref_table = preferences,
+                    ref_value = 'use_smods_mod_view', callback = save}),
+                create_toggle({label = 'Use classic main menu', ref_table = main_menu.preferences,
+                    ref_value = 'classic', callback = main_menu.save}),
+                {n = G.UIT.R, config = {align = 'cm', padding = 0.06}, nodes = {
+                    UIBox_button({label = {'Music'}, button = 'lua_natic_music_settings', minw = 2.0, minh = 0.65, scale = 0.32, col = true, colour = G.C.BLUE}),
+                    UIBox_button({label = {'Backgrounds'}, button = 'lua_natic_backgrounds', minw = 2.0, minh = 0.65, scale = 0.32, col = true, colour = G.C.BLUE}),
+                    UIBox_button({label = {'Mods'}, button = 'lua_natic_mod_manager', minw = 2.0, minh = 0.65, scale = 0.32, col = true, colour = G.C.BLUE}),
+                }},
                 {n = G.UIT.R, config = {align = 'cm', padding = 0.04}, nodes = {
                     {n = G.UIT.T, config = {ref_table = status, ref_value = 'text', scale = 0.3, colour = G.C.RED}}
                 }},

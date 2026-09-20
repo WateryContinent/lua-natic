@@ -18,7 +18,6 @@ Optional mods download from their original projects:
 - [Saturn](https://github.com/OceanRamen/Saturn)
 - [Handy](https://github.com/SleepyG11/HandyBalatro)
 - [CardSleeves](https://github.com/larswijn/CardSleeves)
-- [Regular Show Deck](https://github.com/Sesebasti/BalatroDeckSkins): art by rynagon, code by NyxForKicks.
 
 Selected versions are in `mod-sources.json`.
 

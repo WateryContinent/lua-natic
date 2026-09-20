@@ -11,7 +11,6 @@
     {"directory": "JokerDisplay", "label": "Joker Display", "description": "Shows useful information beneath your Jokers. Pinned to 2.0.1.", "repository": "nh6574/JokerDisplay", "ref": "v2.0.1"},
     {"directory": "Saturn", "description": "Quality-of-life changes for Balatro.", "repository": "OceanRamen/Saturn", "ref": "alpha-0.2.2-E-qf3"},
     {"directory": "HandyBalatro", "label": "Handy Mod", "description": "Extra controls, shortcuts, and configurable key bindings.", "repository": "SleepyG11/HandyBalatro", "ref": "v1.5.1p"},
-    {"directory": "CardSleeves", "description": "Sleeves that add modifiers to your decks.", "repository": "larswijn/CardSleeves", "ref": "v1.9.4", "requires": ["Steamodded"]},
-    {"directory": "RegularShowDeck", "label": "Regular Show Deck", "description": "Regular Show artwork for your playing cards.", "repository": "Sesebasti/BalatroDeckSkins", "tree": "309311d1f6592693a90d4855281b2fe045fa1eb6", "requires": ["Steamodded"]}
+    {"directory": "CardSleeves", "description": "Sleeves that add modifiers to your decks.", "repository": "larswijn/CardSleeves", "ref": "v1.9.4", "requires": ["Steamodded"]}
   ]
 }

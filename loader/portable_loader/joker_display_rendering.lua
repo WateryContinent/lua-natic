@@ -8,6 +8,59 @@ function M.install()
     M.installed = true
 
     local graphics = love.graphics
+    -- A definition can arrive after a card's first update, or change when a
+    -- mod transforms/copies a Joker. Rebuild that card's nodes once, rather
+    -- than keeping the initial empty display for the rest of the run.
+    local update_display = Card.update_joker_display
+    if update_display then
+        Card.update_joker_display = function(card, force_update, force_reload, ...)
+            local center = card.config and card.config.center
+            local key = center and center.key
+            local definition = key and JokerDisplay.Definitions[key]
+            if not card._lua_natic_display_seen or card._lua_natic_display_key ~= key
+                or card._lua_natic_display_definition ~= definition then
+                force_reload = true
+            end
+            local result = update_display(card, force_update, force_reload, ...)
+            card._lua_natic_display_seen = true
+            card._lua_natic_display_key = key
+            card._lua_natic_display_definition = key and JokerDisplay.Definitions[key]
+            return result
+        end
+    end
+
+    local function has_content(node)
+        if not node or (node.states and node.states.visible == false) then return false end
+        local config = node.config or {}
+        if node.UIT == G.UIT.T then
+            return (config.scale or 0.4) > 0 and node._text ~= nil
+                and tostring(node._text):find('%S') ~= nil
+        elseif node.UIT == G.UIT.O then
+            local object = config.object
+            if object and not object.REMOVED and (not object.states or object.states.visible ~= false) then
+                if node._drawable then return node._drawable:getWidth() > 0 end
+                if object.draw and object.T then return object.T.w > 0 and object.T.h > 0 end
+            end
+        end
+        for _, child in ipairs(node.children or {}) do
+            if has_content(child) then return true end
+        end
+        return false
+    end
+    local has_info = box.has_info
+    box.has_info = function(self)
+        -- The upstream flags describe populated rows, not visible content.
+        -- Empty modifier rows must not leave black rectangles under Jokers
+        -- which have no display definition.
+        local populated = has_info(self)
+        local visible = populated and has_content(self.UIRoot) or false
+        local values = self.parent and self.parent.joker_display_values
+        if values and self.joker_display_type ~= 'DEBUFF' then
+            values.has_info = values.has_info or {}
+            values.has_info[self.joker_display_type] = visible
+        end
+        return visible
+    end
     -- Font/scale changes can replace a DynaText drawable without changing its
     -- string. The lightweight renderer otherwise keeps the old drawable.
     local refresh_text = box._refresh_text

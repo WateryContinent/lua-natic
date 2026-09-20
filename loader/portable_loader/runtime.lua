@@ -4,6 +4,7 @@ function M.install(is_thread)
     if installed then return installed end
     if not love.filesystem then require('love.filesystem') end
     local fs=love.filesystem
+    require('portable_loader.mod_storage').install(is_thread)
     local profiles
     if not is_thread and fs.getInfo('portable_loader/save_profiles.lua', 'file') then
         profiles=require('portable_loader.save_profiles').select(fs)

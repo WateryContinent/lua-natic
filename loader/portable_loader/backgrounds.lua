@@ -302,6 +302,7 @@ function M.install(runtime)
         editor = {values = copy(custom[selected] or builtins[selected]), colour = 1, slot = slot,
             logo = true, controls = {}, message = '', name = selected,
             name_text = names['custom' .. slot] or 'Custom ' .. slot}
+        if love.mouse then editor.hover_x, editor.hover_y = love.mouse.getPosition() end
     end
 
     local update = love.update
@@ -315,6 +316,45 @@ function M.install(runtime)
         local w, h = love.graphics.getDimensions()
         local unit = math.min(w / 1000, h / 600)
         return w, h, unit, w / unit - 350, (h / unit - 560) / 2
+    end
+    local function finish_number(cancel)
+        local field = editor and editor.number_field
+        if not field then return true end
+        if cancel then
+            editor.values[field.index] = field.original
+        else
+            local value = tonumber(field.text)
+            local low, high = limits[field.index][1], limits[field.index][2]
+            if not value or value ~= value or value < low or value > high then
+                editor.message = 'Enter a number from ' .. low .. ' to ' .. high .. '.'
+                return false
+            end
+            if field.index == 12 or field.index == 14 then value = math.floor(value + 0.5) end
+            editor.values[field.index] = value
+        end
+        editor.number_field, editor.message = nil, ''
+        love.keyboard.setTextInput(false)
+        return true
+    end
+    local function number_text(value, integral)
+        if integral then return tostring(math.floor(value + 0.5)) end
+        return string.format('%.6f', value):gsub('0+$', ''):gsub('%.$', '')
+    end
+    local function edit_number_text(value)
+        local field = editor.number_field
+        value = value:gsub(',', '.')
+        local candidate = field.replace and value or field.text .. value
+        if #candidate > 12 or not candidate:match('^%d*%.?%d*$') then return end
+        field.text, field.replace = candidate, false
+        local number = tonumber(candidate)
+        local low, high = limits[field.index][1], limits[field.index][2]
+        if number and number >= low and number <= high then
+            editor.values[field.index] = (field.index == 12 or field.index == 14)
+                and math.floor(number + 0.5) or number
+            editor.message = 'Enter to apply; Escape to cancel.'
+        else
+            editor.message = 'Enter a number from ' .. low .. ' to ' .. high .. '.'
+        end
     end
     local function text(label, x, y, size, colour)
         local g = love.graphics
@@ -364,18 +404,36 @@ function M.install(runtime)
             measured = font:getWidth(label) * size / font:getHeight()
             text(label, x + (width - measured) / 2, y, size, colour)
         end
+        local function contains(x, y, width, height, point_x, point_y)
+            return point_x and point_y and point_x / unit >= x and point_x / unit <= x + width
+                and point_y / unit >= y and point_y / unit <= y + height
+        end
+        local function face(x, y, width, height, colour, focused)
+            local hovered = contains(x, y, width, height + 4, editor.hover_x, editor.hover_y)
+            local pressed = editor.active and editor.active.x == x and editor.active.y == y
+                and contains(x, y, width, height + 4, editor.pointer_x, editor.pointer_y)
+            local offset = pressed and 3 or (hovered and -1 or 0)
+            local amount = pressed and 0.08 or (hovered and 0.20 or 0)
+            local tint = {colour[1] + (1 - colour[1]) * amount,
+                colour[2] + (1 - colour[2]) * amount,
+                colour[3] + (1 - colour[3]) * amount, colour[4] or 1}
+            rect(x, y + 4, width, height, {0.07, 0.11, 0.12, 1})
+            if hovered or focused then
+                rect(x - 1, y + offset - 1, width + 2, height + 2, G.C.WHITE)
+            end
+            rect(x, y + offset, width, height, tint)
+            return offset
+        end
         rect(px - 3, py + 6, 336, 560, {0.07, 0.10, 0.11, 0.8}, 8)
         rect(px - 3, py - 3, 336, 566, {0.66, 0.72, 0.74, 1}, 8)
         rect(px, py, 330, 560, {0.23, 0.31, 0.33, 1}, 7)
         rect(px + 10, py + 126, 310, 280, {0.12, 0.17, 0.18, 1}, 5)
         editor.controls = {}
         local function button(label, x, y, width, callback, colour)
-            local pressed = editor.active and editor.active.x == x and editor.active.y == y
-            local offset = pressed and 3 or 0
-            rect(x, y + 4, width, 30, {0.07, 0.11, 0.12, 1})
-            rect(x, y + offset, width, 30, colour or G.C.BLUE)
+            local offset = face(x, y, width, 30, colour or G.C.BLUE)
             centred(label, x, y + 6 + offset, width, 17)
             editor.controls[#editor.controls + 1] = {x = x, y = y, w = width, h = 34, action = function()
+                if not finish_number() then return end
                 editor.editing_name = false
                 love.keyboard.setTextInput(false)
                 callback()
@@ -409,8 +467,25 @@ function M.install(runtime)
             local value = editor.values[index]
             local integral = index == 12 or index == 14
             text(label, px + 18, y, 15)
-            rect(px + 262, y - 3, 49, 25, G.C.RED, 4)
-            centred(integral and tostring(math.floor(value + 0.5)) or string.format('%.2f', value), px + 262, y + 1, 49, 15)
+            local field = editor.number_field
+            local focused = field and field.index == index
+            local lift = face(px + 262, y - 3, 49, 25, focused and G.C.BLUE or G.C.RED, focused)
+            local displayed = focused and field.text
+                or (integral and tostring(math.floor(value + 0.5)) or string.format('%.2f', value))
+            if focused and not field.replace and math.floor(love.timer.getTime() * 2) % 2 == 0 then
+                displayed = displayed .. '|'
+            end
+            centred(displayed, px + 262, y + 1 + lift, 49, 15,
+                focused and field.replace and G.C.GOLD or G.C.WHITE)
+            editor.controls[#editor.controls + 1] = {x = px + 262, y = y - 3, w = 49, h = 29,
+                action = function()
+                    if not finish_number() then return end
+                    editor.editing_name = false
+                    editor.number_field = {index = index, original = editor.values[index],
+                        text = number_text(editor.values[index], integral), replace = true}
+                    editor.message = label .. ': ' .. low .. '-' .. high .. '. Enter applies; Esc cancels.'
+                    love.keyboard.setTextInput(true, (px + 262) * unit, (y - 3) * unit, 49 * unit, 25 * unit)
+                end}
             local x, width = px + 118, 136
             local fraction = (value - low) / (high - low)
             rect(x, y + 4, width, 14, {0.07, 0.11, 0.12, 1}, 4)
@@ -437,10 +512,12 @@ function M.install(runtime)
             editor.name_text = names['custom' .. editor.slot] or 'Custom ' .. editor.slot
         end)
         text('Name', px + 18, py + 465, 16)
-        rect(px + 78, py + 458, 236, 30, editor.editing_name and G.C.BLUE or {0.12, 0.17, 0.18, 1})
+        local name_lift = face(px + 78, py + 458, 236, 30,
+            editor.editing_name and G.C.BLUE or {0.12, 0.17, 0.18, 1}, editor.editing_name)
         local caret = editor.editing_name and math.floor(love.timer.getTime() * 2) % 2 == 0 and '|' or ''
-        centred(editor.name_text .. caret, px + 78, py + 464, 236, 16)
+        centred(editor.name_text .. caret, px + 78, py + 464 + name_lift, 236, 16)
         editor.controls[#editor.controls + 1] = {x = px + 78, y = py + 458, w = 236, h = 30, action = function()
+            if not finish_number() then return end
             editor.editing_name = true
             love.keyboard.setTextInput(true, (px + 78) * unit, (py + 458) * unit, 236 * unit, 30 * unit)
         end}
@@ -467,13 +544,30 @@ function M.install(runtime)
         joystickpressed = true, joystickreleased = true, joystickaxis = true, joystickhat = true}
     local function input(name, a, b, c, d)
         if not editor then return end
+        if name == 'textinput' and editor.number_field then edit_number_text(a); return end
         if name == 'textinput' and editor.editing_name then
             local value = (editor.name_text .. a):gsub('[%z\1-\31\127]', '')
             if utf8.len(value) and utf8.len(value) <= 24 then editor.name_text = value; editor.message = '' end
             return
         end
         if name == 'keypressed' then
-            if editor.editing_name then
+            if editor.number_field then
+                local field = editor.number_field
+                local shortcut = love.keyboard.isDown('lctrl', 'rctrl', 'lgui', 'rgui')
+                if shortcut and a == 'a' then
+                    field.replace = true
+                elseif shortcut and a == 'v' then
+                    edit_number_text(love.system.getClipboardText():match('^%s*(.-)%s*$'))
+                elseif a == 'backspace' or a == 'delete' then
+                    field.text = field.replace and '' or field.text:sub(1, -2)
+                    field.replace = false
+                elseif a == 'return' or a == 'kpenter' or a == 'tab' then
+                    finish_number()
+                elseif a == 'escape' then
+                    finish_number(true)
+                end
+                return
+            elseif editor.editing_name then
                 if a == 'backspace' then
                     local last = utf8.offset(editor.name_text, -1)
                     if last then editor.name_text = editor.name_text:sub(1, last - 1) end
@@ -488,11 +582,14 @@ function M.install(runtime)
         if name:sub(1, 5) == 'touch' then
             pointer, x, y = a, b, c
             pressed, released = name == 'touchpressed', name == 'touchreleased'
+            editor.hover_x, editor.hover_y = nil, nil
         elseif name:sub(1, 5) == 'mouse' then
             if name ~= 'mousemoved' and (c ~= 1 or d) then return end
             pointer, x, y = 'mouse', a, b
             pressed, released = name == 'mousepressed', name == 'mousereleased'
+            if not editor.pointer or editor.pointer == 'mouse' then editor.hover_x, editor.hover_y = x, y end
         else return end
+        if not editor.pointer or editor.pointer == pointer then editor.pointer_x, editor.pointer_y = x, y end
         local _, _, unit = layout()
         x, y = x / unit, y / unit
         if pressed and not editor.pointer then
@@ -500,7 +597,12 @@ function M.install(runtime)
             for _, control in ipairs(editor.controls) do
                 if x >= control.x and x <= control.x + control.w and y >= control.y and y <= control.y + control.h then
                     editor.active = control
-                    if control.slide then control.slide(x) end
+                    if control.slide then
+                        if not finish_number() then editor.pointer, editor.active = nil, nil; return end
+                        editor.editing_name = false
+                        love.keyboard.setTextInput(false)
+                        control.slide(x)
+                    end
                     break
                 end
             end
@@ -525,6 +627,7 @@ function M.install(runtime)
                 if not name then return end
                 if editor and ((name == 'focus' or name == 'visible') and not a or name == 'resize') then
                     editor.pointer, editor.active = nil, nil
+                    editor.hover_x, editor.hover_y = nil, nil
                 end
                 if input_events[name] and (editor or love.timer.getTime() < shield_until) then
                     if editor then input(name, a, b, c, d) end

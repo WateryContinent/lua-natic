@@ -5,9 +5,13 @@ import argparse
 from contextlib import contextmanager
 import base64
 import hashlib
+from functools import lru_cache
+from http.client import IncompleteRead
 import io
 import json
 import os
+import plistlib
+from branding import ICONS, choose_icon, install_artwork, set_windows_icon
 from pathlib import Path, PurePosixPath
 import re
 import shlex
@@ -26,7 +30,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parent
-MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "tap_inspect", "mobile_buttons", "touch_input", "banner_touch", "crash_info", "joker_display_rendering", "joker_display_settings", "backgrounds")
+MODULES = ("runtime", "patches", "filesystem", "regex", "toml", "compatibility", "drag_targets", "tap_inspect", "mobile_buttons", "touch_input", "banner_touch", "crash_info", "joker_display_rendering", "joker_display_settings", "backgrounds", "mod_storage", "mod_archive", "mod_network", "mod_worker", "mod_manager", "mod_manager_ui", "mod_json", "main_menu")
 GAME_DIRS = {"engine", "functions", "localization", "resources"}
 NATIVE_SUFFIXES = {".dll", ".dylib", ".so", ".exe", ".nro", ".nsp", ".xci"}
 MAX_DOWNLOAD = 128 * 1024 * 1024
@@ -265,8 +269,11 @@ def local_mod_choose(folder, api, reserved=(), interactive=False, create=True):
             for number, item in enumerate(items, 1):
                 mark = ' ' if item['path'] in disabled else 'x'
                 print(f" {number}. [{mark}] {item['name']}" + note(' (' + item['version'] + ')'))
-            print(note('R: rescan | A: all | N: none | Enter: continue | Q: cancel'))
+            print(note('R: rescan | O: open folder | A: all | N: none | Enter: continue | Q: cancel'))
             answer = input(bold('Number: ') + '> ').strip().lower()
+            if answer == 'o':
+                open_folder(folder)
+                continue
             if answer == 'r':
                 break
             if answer in ('', 'c'):
@@ -284,7 +291,7 @@ def local_mod_choose(folder, api, reserved=(), interactive=False, create=True):
                 else:
                     disabled.add(path)
             else:
-                print(bad('Choose a listed number, R, A, N, Enter or Q.'))
+                print(bad('Choose a listed number, R, O, A, N, Enter or Q.'))
 
 
 def local_mod_install(items, destination, api):
@@ -306,6 +313,136 @@ def local_mod_install(items, destination, api):
             records.append(dict(item, directory=data['id'], source='local'))
             print('  ' + good('+ Added local mod: ') + data['name'])
     return records
+
+
+DOWNLOAD_SETTINGS = {'timeout': 60, 'retries': 3, 'force': False}
+TRANSFER_STATS = {'cache_hits': 0, 'downloads': 0, 'bytes': 0}
+
+
+def format_bytes(size):
+    value = float(size)
+    for unit in ('B', 'KiB', 'MiB', 'GiB', 'TiB'):
+        if value < 1024 or unit == 'TiB':
+            return f'{value:.1f} {unit}'
+        value /= 1024
+
+
+def format_duration(seconds):
+    seconds = max(0, int(seconds))
+    minutes, seconds = divmod(seconds, 60)
+    return f'{minutes}m {seconds:02}s' if minutes else f'{seconds}s'
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix='.' + path.name + '-', delete=False) as stream:
+            name = stream.name
+            json.dump(value, stream, indent=2)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        if name and os.path.exists(name):
+            os.unlink(name)
+
+
+def load_catalog():
+    path = ROOT / 'cache' / 'mods' / 'mod-sources.json'
+    try:
+        catalog = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise ValueError(f'Cannot read the mod catalog at {path}: {error}') from error
+    if not isinstance(catalog, dict) or any(not isinstance(catalog.get(key), list) for key in ('core', 'extras')):
+        raise ValueError('The mod catalog needs core and extras lists.')
+    entries = catalog['core'] + catalog['extras']
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError('Every catalog entry must be an object.')
+        name, repo = entry.get('directory', ''), entry.get('repository', '')
+        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', name):
+            raise ValueError('Invalid catalog mod folder: ' + repr(name))
+        if name.casefold() in seen:
+            raise ValueError('Duplicate catalog mod folder: ' + name)
+        seen.add(name.casefold())
+        if not isinstance(repo, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
+            raise ValueError('Invalid repository for ' + name)
+        if not entry.get('unavailable_reason') and not (entry.get('ref') or entry.get('tree')):
+            raise ValueError('Missing revision for ' + name)
+        if not isinstance(entry.get('requires', []), list) or not all(isinstance(dep, str) for dep in entry.get('requires', [])):
+            raise ValueError('Invalid dependencies for ' + name)
+    names = {entry['directory'] for entry in entries}
+    if 'Steamodded' not in names:
+        raise ValueError('The catalog must include Steamodded.')
+    for entry in entries:
+        missing = set(entry.get('requires', [])) - names
+        if missing:
+            raise ValueError(entry['directory'] + ': missing catalog dependencies ' + ', '.join(sorted(missing)))
+    return catalog
+
+
+def preset_mods(name, catalog):
+    entries = catalog['core'] + catalog['extras']
+    if name == 'all':
+        names = [item['directory'] for item in entries]
+    elif name == 'core':
+        names = [item['directory'] for item in catalog['core']]
+    elif name == 'standard':
+        preferred = {'Steamodded', 'JokerDisplay', 'HandyBalatro', 'CardSleeves', 'Banner', 'Saturn'}
+        names = [item['directory'] for item in entries if item['directory'] in preferred]
+    else:
+        names = ['Steamodded']
+    return resolve_mods(names, entries)
+
+
+def toggle_mod(selected, name, entries):
+    entry = next(item for item in entries if item['directory'] == name)
+    if name == 'Steamodded':
+        return selected, 'Steamodded is required.'
+    if entry.get('unavailable_reason'):
+        return selected, entry['unavailable_reason']
+    if name in selected:
+        remaining = selected - {name}
+        dependents = [other for other in sorted(remaining) if name in resolve_mods([other], entries)]
+        if dependents:
+            return selected, 'Deselect ' + ', '.join(dependents) + ' first; they require ' + name + '.'
+        return remaining, 'Deselected ' + name + '.'
+    updated = resolve_mods(selected | {name}, entries)
+    dependencies = sorted(updated - selected - {name})
+    return updated, ('Also selected: ' + ', '.join(dependencies)) if dependencies else 'Selected ' + name + '.'
+
+
+def locate_game_source(source):
+    source = Path(source)
+    if source.is_symlink():
+        raise ValueError('Choose the actual game, not a symbolic link: ' + str(source))
+    if source.is_dir() and source.suffix.lower() == '.app':
+        resources = source / 'Contents' / 'Resources'
+        candidates = [resources / 'Balatro.love', resources / 'game.love', resources / 'game', source / 'game']
+        found = [path for path in candidates if path.exists()]
+        if len(found) != 1:
+            raise ValueError('Could not identify one game inside this app. Select its game folder or .love file directly.')
+        source = found[0]
+    if source.is_symlink():
+        raise ValueError('The game payload must not be a symbolic link: ' + str(source))
+    return source
+
+
+def open_folder(path):
+    path = Path(path).resolve()
+    if sys.platform == 'darwin':
+        subprocess.Popen(['open', str(path)])
+    elif os.name == 'nt':
+        os.startfile(str(path))
+    elif shutil.which('xdg-open'):
+        subprocess.Popen(['xdg-open', str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        print(str(path))
 
 
 def installer_version():
@@ -352,8 +489,7 @@ def game_member(parts):
 
 
 def copy_game(source, stage):
-    if source.is_dir() and source.suffix.lower() == ".app":
-        source = source / "Contents" / "Resources" / "Balatro.love"
+    source = locate_game_source(source)
     if source.is_dir():
         for name in ("main.lua", "game.lua", "conf.lua"):
             if not (source / name).is_file():
@@ -415,6 +551,8 @@ def copy_game(source, stage):
 
 class GithubRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
+        if urlparse(newurl).scheme != 'https':
+            raise ValueError('Refusing an insecure download redirect.')
         redirected = super().redirect_request(request, fp, code, msg, headers, newurl)
         if redirected and urlparse(newurl).hostname != 'api.github.com':
             redirected.remove_header('Authorization')
@@ -439,6 +577,7 @@ class GithubHTTPErrorHandler(HTTPDefaultErrorHandler):
         return super().http_error_default(request, response, code, message, headers)
 
 
+@lru_cache(maxsize=1)
 def github_token():
     token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
     if not token and shutil.which('gh'):
@@ -453,24 +592,27 @@ def github_token():
 
 
 def download(url, private=False):
-    headers = {"User-Agent": "lua-natic-installer"}
-    if private:
-        if urlparse(url).hostname != 'api.github.com':
-            raise ValueError('Private downloads must use the GitHub API.')
-        token = github_token()
-        if not token:
-            raise ValueError('LN-Wildcard is private. Sign in with gh auth login, set GH_TOKEN, '
-                             'or untick LN-Wildcard and continue.')
+    if urlparse(url).scheme != 'https':
+        raise ValueError('Downloads must use HTTPS.')
+    headers = {'User-Agent': 'lua-natic-installer/' + installer_version()}
+    host = urlparse(url).hostname
+    token = github_token() if host == 'api.github.com' else None
+    if private and host != 'api.github.com':
+        raise ValueError('Private downloads must use the GitHub API.')
+    if private and not token:
+        raise ValueError('A selected mod is private. Sign in with gh auth login, set GH_TOKEN, or deselect it.')
+    if token:
         headers['Authorization'] = 'Bearer ' + token
     opener = build_opener(GithubRedirect(), GithubHTTPErrorHandler())
-    for attempt in range(3):
+    attempts = DOWNLOAD_SETTINGS['retries']
+    for attempt in range(attempts):
+        started = time.monotonic()
         try:
-            request = Request(url, headers=headers)
-            with opener.open(request, timeout=60) as response:
-                length = response.headers.get("Content-Length", "")
+            with opener.open(Request(url, headers=headers), timeout=DOWNLOAD_SETTINGS['timeout']) as response:
+                length = response.headers.get('Content-Length', '')
                 expected = int(length) if length.isdecimal() else None
                 if expected is not None and expected > MAX_DOWNLOAD:
-                    raise ValueError("Download exceeds the 128 MiB limit")
+                    raise ValueError('Download exceeds the 128 MiB limit')
                 chunks, received, last_update = [], 0, 0.0
                 while True:
                     chunk = response.read(min(256 * 1024, MAX_DOWNLOAD + 1 - received))
@@ -479,31 +621,35 @@ def download(url, private=False):
                     chunks.append(chunk)
                     received += len(chunk)
                     if received > MAX_DOWNLOAD:
-                        raise ValueError("Download exceeds the 128 MiB limit")
-                    if sys.stdout.isatty() and time.monotonic() - last_update > 0.2:
-                        done_mib = received / 1048576
+                        raise ValueError('Download exceeds the 128 MiB limit')
+                    elapsed = max(0.01, time.monotonic() - started)
+                    if sys.stdout.isatty() and time.monotonic() - last_update > 0.25:
+                        speed = received / elapsed
                         if expected:
-                            fraction = min(1.0, received / expected)
-                            bar_width = 24
-                            filled = int(bar_width * fraction)
-                            bar = "#" * filled + "-" * (bar_width - filled)
-                            line = (f"\r  Downloading [{cyan(bar)}] {fraction * 100:5.1f}%  "
-                                    f"{done_mib:.1f} / {expected / 1048576:.1f} MiB    ")
+                            percent = min(100, received * 100 / expected)
+                            progress = f'{percent:5.1f}%  {format_bytes(received)} / {format_bytes(expected)}'
+                            eta = '  ETA ' + format_duration((expected - received) / max(1, speed))
                         else:
-                            line = f"\r  Downloading... {done_mib:.1f} MiB    "
-                        print(line, end="", flush=True)
+                            progress, eta = format_bytes(received), ''
+                        line = '  ' + progress + '  ' + format_bytes(speed) + '/s' + eta
+                        width = max(20, shutil.get_terminal_size((80, 24)).columns - 1)
+                        print('\r' + line[:width].ljust(width), end='', flush=True)
                         last_update = time.monotonic()
                 if sys.stdout.isatty():
                     print()
                 if expected is not None and received != expected:
-                    raise URLError("Download ended early")
-                return b"".join(chunks)
-        except (URLError, TimeoutError, ConnectionError) as error:
+                    raise URLError('Download ended early')
+                TRANSFER_STATS['downloads'] += 1
+                TRANSFER_STATS['bytes'] += received
+                return b''.join(chunks)
+        except (URLError, TimeoutError, ConnectionError, IncompleteRead) as error:
             retryable = not isinstance(error, HTTPError) or error.code in {408, 429, 500, 502, 503, 504}
-            if not retryable or attempt == 2:
-                raise OSError("Download failed. Check your connection or GitHub's rate limit and try again: " + str(error)) from error
-            print("\n  " + warn(f"Connection interrupted; retrying ({attempt + 2}/3)..."), flush=True)
-            time.sleep(attempt + 1)
+            if not retryable or attempt + 1 == attempts:
+                raise OSError('Download failed after ' + str(attempt + 1) + ' attempt(s): ' + str(error)
+                              + '. Completed downloads remain cached; rerun the same build to retry.') from error
+            delay = min(8, 2 ** attempt)
+            print('\n  ' + warn(f'Download interrupted. Retry {attempt + 2}/{attempts} in {delay}s.'), flush=True)
+            time.sleep(delay)
 
 
 def unpack_mod(data, destination):
@@ -559,10 +705,11 @@ def cached_mod_download(url, repository, revision, filename, private=False):
     identity = {"url": url, "repository": repository, "revision": revision}
     try:
         info = json.loads(metadata.read_text(encoding="utf-8"))
-        if (isinstance(info, dict) and all(info.get(key) == value for key, value in identity.items())
+        if (not DOWNLOAD_SETTINGS["force"] and isinstance(info, dict) and all(info.get(key) == value for key, value in identity.items())
                 and payload.stat().st_size <= MAX_DOWNLOAD):
             data = payload.read_bytes()
             if hashlib.sha256(data).hexdigest() == info.get("sha256"):
+                TRANSFER_STATS['cache_hits'] += 1
                 print("  " + good("Using cached ") + repository + note(" (" + revision[:12] + ")"), flush=True)
                 return data
     except (OSError, ValueError):
@@ -585,7 +732,7 @@ def cached_mod_download(url, repository, revision, filename, private=False):
 
 
 def install_downloads(selection, mods_dir):
-    registry = json.loads((ROOT / "cache" / "mods" / "mod-sources.json").read_text(encoding="utf-8"))
+    registry = load_catalog()
     available = registry["core"] + registry["extras"]
     if isinstance(selection, str):
         selection = [item["directory"] for item in (
@@ -628,7 +775,7 @@ def install_downloads(selection, mods_dir):
                 blobs.append({"path": member["path"], "sha256": hashlib.sha256(data).hexdigest()})
             record["files"] = blobs
             (destination / "SOURCE.md").write_text(
-                "# Regular Show Deck\n\nArt: rynagon. Code: NyxForKicks.\n"
+                "# " + item.get("label", item["directory"]) + "\n\n"
                 "Source: https://github.com/" + repo + "\nTree: " + item["tree"] + "\n",
                 encoding="utf-8",
             )
@@ -769,6 +916,13 @@ def configure(stage, identity, target=None):
     report = []
     loader = stage / "portable_loader"
     loader.mkdir(exist_ok=True)
+    catalog = load_catalog()
+    browser_catalog = {}
+    for group in ('core', 'extras'):
+        browser_catalog[group] = [dict(entry, repo=entry['repository'],
+                                       id=LOCAL_MOD_CATALOG_IDS.get(entry['directory'], entry['directory']))
+                                  for entry in catalog[group]]
+    atomic_json(loader / 'mod-catalog.json', browser_catalog)
     shutil.copyfile(ROOT / "VERSION", loader / "version.txt")
     shutil.copyfile(stage / "main.lua", loader / "base_main.lua")
     original = loader / 'base_main.lua'
@@ -862,51 +1016,42 @@ def resolve_mods(selection, entries):
 
 
 def choose_mods_plain(initial, entries):
-    selected = resolve_mods(initial, entries)
+    selected, query = resolve_mods(initial, entries), ''
+    catalog = load_catalog()
     while True:
-        print(heading("Lua-natic setup"))
-        print("    [x] " + bold("Lua-natic loader") + note(" (required)"))
+        print(heading('Choose mods') + f'  {len(selected)} selected')
         for number, item in enumerate(entries, 1):
-            name = item["directory"]
-            label = item.get("label", name)
-            if name == "Steamodded":
-                label += note(" (required)")
-            mark = "x" if name in selected else " "
-            print(f" {number:2}. [{mark}] {label}")
-        print(note("\nEnter a number to tick/untick. Dependencies are selected automatically."))
-        print(note("a = all | n = no mods | c = continue | q = cancel"))
-        choice = input(bold("> ")).strip().lower()
-        if choice == "q":
-            raise SystemExit(0)
-        if choice == "c":
-            return [item["directory"] for item in entries if item["directory"] in selected]
-        if choice == "a":
-            selected = resolve_mods([item["directory"] for item in entries], entries)
+            name = item['directory']
+            label = item.get('label', name)
+            if query and query not in (name + ' ' + label).casefold():
+                continue
+            mark = 'x' if name in selected else ' '
+            suffix = ' [required]' if name == 'Steamodded' else ' [unavailable]' if item.get('unavailable_reason') else ''
+            print(f' {number:2}. [{mark}] {label}{suffix}')
+        print(note('Numbers or mod IDs to toggle; comma-separated choices are accepted.'))
+        print(note('R: core | S: standard | A: all | N: minimal | /text: filter | Enter: done | Q: cancel'))
+        answer = input(bold('> ')).strip()
+        command = answer.lower()
+        if command == 'q':
+            raise KeyboardInterrupt
+        if command in {'', 'c'}:
+            return [item['directory'] for item in entries if item['directory'] in selected]
+        if command in {'r', 's', 'a', 'n'}:
+            selected = preset_mods({'r': 'core', 's': 'standard', 'a': 'all', 'n': 'minimal'}[command], catalog)
             continue
-        if choice == "n":
-            selected = {"Steamodded"}
+        if answer.startswith('/'):
+            query = answer[1:].strip().casefold()
             continue
-        if not choice.isdecimal() or not 1 <= int(choice) <= len(entries):
-            print(bad("Choose one of the numbers shown, or a/n/c/q."))
-            continue
-        name = entries[int(choice) - 1]["directory"]
-        if name == "Steamodded":
-            print(warn("Steamodded is required by Lua-natic and cannot be unticked."))
-            continue
-        if name in selected:
-            remaining = selected - {name}
-            dependents = [other for other in sorted(remaining)
-                          if name in resolve_mods([other], entries)]
-            if dependents:
-                print(warn("Required by " + ", ".join(dependents) + "; untick those first."))
+        for token in answer.replace(',', ' ').split():
+            if token.isdecimal() and 1 <= int(token) <= len(entries):
+                name = entries[int(token) - 1]['directory']
             else:
-                selected = remaining
-        else:
-            previous = selected.copy()
-            selected = resolve_mods(selected | {name}, entries)
-            added = selected - previous - {name}
-            if added:
-                print(note("Also selected: " + ", ".join(sorted(added))))
+                name = next((item['directory'] for item in entries if item['directory'].casefold() == token.casefold()), None)
+            if not name:
+                print(warn('Unknown choice: ' + token))
+                continue
+            selected, message = toggle_mod(selected, name, entries)
+            print(note(message))
 
 
 def terminal_keys_available():
@@ -959,104 +1104,143 @@ def read_menu_key():
 
 
 def choose_mods(initial, entries, plain=False):
-    if plain or not terminal_keys_available():
+    size = shutil.get_terminal_size((80, 24))
+    if plain or size.columns < 54 or size.lines < 20 or not terminal_keys_available():
         return choose_mods_plain(initial, entries)
     selected = resolve_mods(initial, entries)
-    current, notice = 0, ""
-    width = max(40, min(90, shutil.get_terminal_size((80, 24)).columns - 2))
-    print("\033[?1049h\033[?25l", end="", flush=True)
+    catalog = load_catalog()
+    current, notice, query = 0, '', ''
+    print('\033[?1049h\033[?25l', end='', flush=True)
     try:
         while True:
-            print("\033[H\033[2J", end="")
-            print(bold("LUA-NATIC " + installer_version()) + note("  /  Step 3 - Choose mods"))
-            print(cyan("-" * width))
-            print("    [x] " + bold("Lua-natic loader") + note(" (always included)") + "\n")
-            for index, item in enumerate(entries):
-                mark = "x" if item["directory"] in selected else " "
-                pointer = bold(cyan(">")) if index == current else " "
-                label = item.get("label", item["directory"])
-                if item["directory"] == "Steamodded":
-                    label += note(" (required)")
-                print(f" {pointer} [{mark}] {label}")
-            item = entries[current]
-            print("\n" + note(textwrap.fill(item.get("description", item.get("label", item["directory"])), width)))
-            print("Requires: " + (", ".join(item.get("requires", [])) or "Lua-natic"))
-            print(f"\n{len(selected)} mods selected. Downloads begin only after confirmation.")
-            print(note("Up/Down: move | Space: tick | Enter: continue"))
-            print(note("A: all | N: none | R: core preset | Q: cancel"))
-            wrapped_notice = textwrap.fill(notice, width) if notice else ""
-            print(warn(wrapped_notice) if notice else wrapped_notice, flush=True)
+            size = shutil.get_terminal_size((80, 24))
+            width, height = max(30, size.columns - 2), max(3, size.lines - 14)
+            visible = [item for item in entries if query in (item['directory'] + ' ' + item.get('label', '')).casefold()]
+            current = min(current, max(0, len(visible) - 1))
+            start = max(0, min(current - height // 2, len(visible) - height))
+            print('\033[H\033[2J', end='')
+            print(bold('LUA-NATIC ' + installer_version()) + ' / Choose mods')
+            print(cyan('-' * min(width, 90)))
+            print(f'{len(selected)} selected. Steamodded is always included.')
+            print(note('Filter: ' + (query or 'all mods')))
+            for index in range(start, min(len(visible), start + height)):
+                item = visible[index]
+                name = item['directory']
+                label = item.get('label', name)
+                suffix = ' (required)' if name == 'Steamodded' else ' (unavailable)' if item.get('unavailable_reason') else ''
+                line = ('>' if index == current else ' ') + ' [' + ('x' if name in selected else ' ') + '] ' + label + suffix
+                print(cyan(line[:width]) if index == current else line[:width])
+            if not visible:
+                print(note('No matching mods. Press / to change the filter.'))
+            print()
+            if visible:
+                item = visible[current]
+                print(note(textwrap.shorten(item.get('description', item.get('label', item['directory'])), width=width)))
+                print(('Requires: ' + (', '.join(item.get('requires', [])) or 'Lua-natic'))[:width])
+            print(note('Up/Down: move | Space: toggle | /: filter | Enter: done'))
+            print(note('R: core | S: standard | A: all | N: minimal | Q: cancel'))
+            print(warn(textwrap.shorten(notice, width=width)) if notice else '', flush=True)
             key = read_menu_key()
-            notice = ""
-            if key in {"up", "k"}:
-                current = (current - 1) % len(entries)
-            elif key in {"down", "j"}:
-                current = (current + 1) % len(entries)
-            elif key in {"\r", "\n", "c"}:
-                return [item["directory"] for item in entries if item["directory"] in selected]
-            elif key == "q":
-                raise SystemExit(0)
-            elif key == "a":
-                selected = resolve_mods([item["directory"] for item in entries], entries)
-            elif key == "n":
-                selected = {"Steamodded"}
-            elif key == "r":
-                selected = resolve_mods([item["directory"] for item in entries
-                                         if item["directory"] in {"LN-Wildcard", "Steamodded", "Cryptid", "Amulet"}], entries)
-            elif key == " ":
-                name = entries[current]["directory"]
-                if name == "Steamodded":
-                    notice = "Steamodded is required by Lua-natic and cannot be unticked."
-                    continue
-                if name in selected:
-                    others = selected - {name}
-                    dependents = [other for other in sorted(others)
-                                  if name in resolve_mods([other], entries)]
-                    if dependents:
-                        notice = "Untick " + ", ".join(dependents) + " first; they need " + name + "."
-                    else:
-                        selected = others
-                else:
-                    added = resolve_mods(selected | {name}, entries) - selected - {name}
-                    selected = resolve_mods(selected | {name}, entries)
-                    if added:
-                        notice = "Also selected: " + ", ".join(sorted(added))
+            notice = ''
+            if key in {'up', 'k'} and visible:
+                current = (current - 1) % len(visible)
+            elif key in {'down', 'j'} and visible:
+                current = (current + 1) % len(visible)
+            elif key in {'\r', '\n', 'c'}:
+                return [item['directory'] for item in entries if item['directory'] in selected]
+            elif key == 'q':
+                raise KeyboardInterrupt
+            elif key in {'r', 's', 'a', 'n'}:
+                selected = preset_mods({'r': 'core', 's': 'standard', 'a': 'all', 'n': 'minimal'}[key], catalog)
+            elif key == '/':
+                print('\033[?25h', end='', flush=True)
+                query = input('Filter (blank shows all): ').strip().casefold()
+                print('\033[?25l', end='', flush=True)
+                current = 0
+            elif key == ' ' and visible:
+                selected, notice = toggle_mod(selected, visible[current]['directory'], entries)
     finally:
-        print("\033[?25h\033[?1049l", end="", flush=True)
+        print('\033[?25h\033[?1049l', end='', flush=True)
 
 
 def prompt_path(label, default=None):
-    suffix = note(f" [{default}]") if default else ""
-    raw = input(bold(label) + suffix + ": ").strip()
+    suffix = note(f' [{default}]') if default else ''
+    raw = input(bold(label) + suffix + ': ').strip()
+    if raw.lower() in {'q', 'quit', 'cancel'}:
+        raise KeyboardInterrupt
     if not raw:
         if default is None:
-            raise ValueError("Please enter a path")
-        return Path(default)
-    if os.name != "nt" and (raw.startswith(("'", '"')) or "\\ " in raw):
-        try:
-            parts = shlex.split(raw)
-            if len(parts) == 1:
-                raw = parts[0]
-        except ValueError:
-            raise ValueError("The path has an unmatched quote") from None
-    else:
-        raw = raw.strip("\"'")
-    return Path(os.path.expandvars(raw)).expanduser()
+            raise ValueError('Please enter a path, or Q to cancel.')
+        raw = str(default)
+    return path_value(raw)
 
 
 def validate_game_path(source):
-    actual = source
-    if source.is_dir() and source.suffix.lower() == ".app":
-        actual = source / "Contents" / "Resources" / "Balatro.love"
+    actual = locate_game_source(source)
+    total, count = 0, 0
     if actual.is_dir():
-        missing = [name for name in ("main.lua", "game.lua", "conf.lua")
-                   if not (actual / name).is_file()]
-        missing += [name + "/" for name in sorted(GAME_DIRS)
-                    if not (actual / name).is_dir()]
+        required = ('main.lua', 'game.lua', 'conf.lua')
+        missing = [name for name in required if not (actual / name).is_file()]
+        missing += [name + '/' for name in sorted(GAME_DIRS) if not (actual / name).is_dir()]
         if missing:
-            raise ValueError("Not a complete game folder; missing " + ", ".join(missing))
-    elif not actual.is_file() or not zipfile.is_zipfile(actual):
-        raise ValueError("Choose an existing game folder, ZIP-compatible .love archive, or macOS .app")
+            raise ValueError('Not a complete game folder; missing ' + ', '.join(missing))
+        for entry in actual.iterdir():
+            if not game_member((entry.name,)):
+                continue
+            if entry.is_symlink():
+                raise ValueError('Game files must not be symbolic links: ' + str(entry))
+            if entry.is_file():
+                total += entry.stat().st_size
+                count += 1
+            elif entry.is_dir():
+                for parent, directories, files in os.walk(entry):
+                    directories[:] = [name for name in directories if not ignored(name)]
+                    for name in directories + files:
+                        path = Path(parent) / name
+                        if ignored(name):
+                            continue
+                        if path.is_symlink():
+                            raise ValueError('Game files must not be symbolic links: ' + str(path))
+                        if path.is_file() and path.suffix.lower() not in NATIVE_SUFFIXES:
+                            total += path.stat().st_size
+                            count += 1
+        return {'payload': str(actual), 'files': count, 'bytes': total, 'kind': 'folder'}
+    if not actual.is_file() or not zipfile.is_zipfile(actual):
+        raise ValueError('Choose a game folder, .love/.zip archive, fused Windows .exe, or macOS .app.')
+    with zipfile.ZipFile(actual) as archive:
+        members = archive.infolist()
+        if len(members) > 100000:
+            raise ValueError('Game archive contains too many entries.')
+        names = set(archive.namelist())
+        prefixes = {name[:-8] for name in names if (name == 'main.lua' or name.endswith('/main.lua'))
+                    and name[:-8] + 'game.lua' in names and name[:-8] + 'conf.lua' in names}
+        if len(prefixes) != 1:
+            raise ValueError('This archive does not contain one complete game. Choose the original game rather than a mod ZIP.')
+        prefix = prefixes.pop()
+        missing = [directory for directory in sorted(GAME_DIRS)
+                   if not any(name.startswith(prefix + directory + '/') for name in names)]
+        if missing:
+            raise ValueError('Game archive is missing: ' + ', '.join(missing))
+        seen = set()
+        for member in members:
+            if not member.filename.startswith(prefix):
+                continue
+            relative = member.filename[len(prefix):]
+            parts = safe_parts(relative)
+            if not game_member(parts) and relative != 'portable_loader/base_main.lua':
+                continue
+            key = '/'.join(parts).casefold().rstrip('/')
+            if key in seen:
+                raise ValueError('Duplicate game archive path: ' + relative)
+            seen.add(key)
+            if member.flag_bits & 1 or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR):
+                raise ValueError('Encrypted entries, links, and special files are not supported in game archives.')
+            if not member.is_dir():
+                total += member.file_size
+                count += 1
+        if total > MAX_EXPANDED:
+            raise ValueError('Game archive exceeds the 1 GiB extraction limit.')
+    return {'payload': str(actual), 'files': count, 'bytes': total, 'kind': 'archive'}
 
 
 def require_local_steamodded(source):
@@ -1076,110 +1260,896 @@ def require_local_steamodded(source):
                          + ". Keep one, or omit --mods-dir to download the pinned version.")
 
 
-def validate_paths(args):
-    source = args.game.expanduser().resolve()
-    output = args.output.expanduser().resolve()
-    validate_game_path(source)
-    if output.exists() or args.output.expanduser().is_symlink():
-        raise ValueError("Output already exists; choose a new folder name")
-    if output == source or source in output.parents or output in source.parents:
-        raise ValueError("Input and output must not overlap")
-    if output == ROOT or (ROOT in output.parents and ROOT / "dist" not in output.parents):
-        raise ValueError("Repository-local output must be inside ignored dist/")
-    for parent in output.parents:
-        if parent.exists():
-            if not parent.is_dir():
-                raise ValueError("Output parent is not a folder: " + str(parent))
-            break
-    mods_source = None
-    if args.mods_dir:
-        mods_source = args.mods_dir.expanduser().resolve()
-        require_local_steamodded(mods_source)
-        if output == mods_source or mods_source in output.parents or output in mods_source.parents:
-            raise ValueError("Mods input and output must not overlap")
-    return source, output, mods_source
+# Platform packaging and the interactive build workflow.
+NAMES = {'folder': 'Lua-natic.love', 'macos': 'Lua-natic.app', 'windows': 'Lua-natic', 'ios': 'Lua-natic-iOS'}
+OUTPUT_FOLDERS = {'folder': 'game', 'macos': 'macos', 'windows': 'windows', 'ios': 'xcode'}
 
 
-def planned_mods(args):
-    registry = json.loads((ROOT / "cache" / "mods" / "mod-sources.json").read_text(encoding="utf-8"))
-    entries = registry["core"] + registry["extras"]
-    names = args.select_mods or []
-    if args.download_mods:
-        names = [item["directory"] for item in (entries if args.download_mods == "all" else registry["core"])]
-    chosen = resolve_mods(names, entries)
-    return [item for item in entries if item["directory"] in chosen]
+def path_value(value, relative_to=None):
+    from urllib.parse import unquote, urlparse
 
-
-def print_plan(args):
-    print(heading("Step 4 - Review"))
-    print(bold("Game:    ") + str(args.game.expanduser().resolve()))
-    print(bold("Output:  ") + str(args.output.expanduser().resolve()))
-    print(bold("Saves:   ") + args.identity + note(" (existing saves are not copied or deleted)"))
-    print(bold("Loader:  ") + "Lua-natic " + installer_version() + note(" (required)"))
-    if args.mods_dir:
-        print(bold("Mods:    ") + "local folder " + str(args.mods_dir))
-    else:
-        entries = planned_mods(args)
-        print(bold("Mods:    ") + (", ".join(item.get("label", item["directory"]) for item in entries) or "none"))
-    command = [sys.executable, str(ROOT / "installer.py"), "--game", str(args.game.expanduser().resolve()),
-               "--output", str(args.output.expanduser().resolve()), "--identity", args.identity]
-    if args.mods_dir:
-        command += ["--mods-dir", str(args.mods_dir.expanduser().resolve())]
-    else:
-        names = [item["directory"] for item in planned_mods(args)]
-        if names:
-            command += ["--select-mods"] + names
-    print(note("\nSame setup without the menu:"))
-    print(dim(subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)))
-    print(warn("\nYour original stays untouched. Do not publish the generated game folder."))
-
-
-def interactive_setup(args):
-    if args.mods_dir:
-        require_local_steamodded(args.mods_dir.expanduser().resolve())
-    print(banner("LUA-NATIC " + installer_version(), "A fresh modded copy. Your original stays yours."))
-    print(heading("Step 1 - Choose your game"))
-    print("Paste a path, or drag the game folder into this terminal.")
-    while True:
+    text = str(value).strip().strip('\ufeff\u200b').strip()
+    if text.lower().startswith('file:'):
+        parsed = urlparse(text)
+        if parsed.netloc not in ('', 'localhost'):
+            raise ValueError('Choose a local file rather than a remote file URL.')
+        text = unquote(parsed.path)
+        if os.name == 'nt' and len(text) > 2 and text[0] == '/' and text[2] == ':':
+            text = text[1:]
+    elif os.name != 'nt' and (text.startswith(("'", '"')) or r'\ ' in text or r'\(' in text):
         try:
-            args.game = prompt_path("Game folder, .love archive, or .app", args.game)
-            validate_game_path(args.game.expanduser().resolve())
-            break
+            parts = shlex.split(text)
         except ValueError as error:
-            print("  " + bad(str(error)))
-    print(heading("Step 2 - Choose an output folder"))
-    print("Use a new folder; existing folders are never overwritten.")
-    while True:
-        try:
-            args.output = prompt_path("Output", args.output)
-            validate_paths(args)
-            break
-        except ValueError as error:
-            if args.mods_dir and not args.mods_dir.expanduser().is_dir():
-                raise
-            print("  " + bad(str(error)))
-    if args.mods_dir:
-        print(note("Lua-natic is required. Using local mods from: ") + str(args.mods_dir))
-    else:
-        registry = json.loads((ROOT / "cache" / "mods" / "mod-sources.json").read_text(encoding="utf-8"))
-        entries = registry["core"] + registry["extras"]
-        initial = args.select_mods
-        if initial is None:
-            initial = [item["directory"] for item in (
-                entries if args.download_mods == "all" else registry["core"]
-            )]
-        args.select_mods = choose_mods(initial, entries, plain=args.plain)
-        args.download_mods = None
-    print_plan(args)
-    if args.dry_run:
+            raise ValueError('The path has an unmatched quote. Drag the file into the terminal again.') from error
+        if len(parts) != 1:
+            raise ValueError('Choose one game or folder at a time.')
+        text = parts[0]
+    elif len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1]
+    if not text or '\x00' in text or '\n' in text or '\r' in text:
+        raise ValueError('Please enter a valid file or folder path.')
+    path = Path(os.path.expandvars(os.path.expanduser(text)))
+    if not path.is_absolute() and relative_to is not None:
+        path = relative_to / path
+    return path.absolute()
+
+
+def destination(args, root):
+    if args.output or args.destination:
+        print('Output location is fixed to the platform folder under dist beside the installer.')
+    return root / 'dist' / OUTPUT_FOLDERS[args.target] / NAMES[args.target]
+
+
+def check_output(output, source, mods, root, target, replace_existing=False):
+    output = output.resolve()
+    if not replace_existing and (output.exists() or output.is_symlink()):
+        raise ValueError(f'Already exists: {output}\nRun the installer interactively to confirm clearing this platform folder.')
+    if target == 'macos' and output.name != NAMES['macos']:
+        raise ValueError('The Mac application is always named Lua-natic.app. Choose its destination folder instead.')
+    for input_path in (source, mods):
+        if input_path is None:
+            continue
+        input_path = input_path.resolve()
+        if output == input_path or output in input_path.parents or input_path in output.parents:
+            raise ValueError('Keep the output separate from your input game and mods.')
+    if root == output or root in output.parents:
+        if root / 'dist' not in output.parents:
+            raise ValueError('Inside this repository, put generated games under dist/.')
+    ancestor = output.parent
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    if not ancestor.is_dir():
+        raise ValueError(f'Not a folder: {ancestor}')
+    return output
+
+
+def archive_game(game, archive):
+    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as packed:
+        for item in sorted(game.rglob('*')):
+            if item.is_symlink():
+                raise ValueError(f'Symlinks are not allowed in game files: {item}')
+            if item.is_file():
+                packed.write(item, item.relative_to(game).as_posix())
+
+
+def require_ios_tools(root):
+    if sys.platform != 'darwin':
+        raise ValueError('Preparing an iOS Xcode workspace requires macOS.')
+    missing = [name for name in ('node', 'cmake') if not shutil.which(name)]
+    if missing:
+        raise ValueError('iOS setup needs ' + ', '.join(missing) + ' installed and available in PATH. Install these and Xcode, then rerun setup.')
+    if not (root / 'runtimes/lua-natic-apple-source.zip').is_file():
+        raise ValueError('Missing runtimes/lua-natic-apple-source.zip. Download the complete Lua-natic repository.')
+
+
+def extract_apple_source(archive_path, destination):
+    destination.mkdir()
+    base = destination.resolve()
+    links = []
+    total = 0
+    with zipfile.ZipFile(archive_path) as archive:
+        for member in archive.infolist():
+            path = Path(member.filename)
+            if path.is_absolute() or '..' in path.parts or '\\' in member.filename or ':' in member.filename:
+                raise ValueError('Unsafe path in Apple source archive.')
+            if any(part.casefold() in {'os x appicon.icns', 'os x appicon.appiconset'} for part in path.parts):
+                continue
+            target = destination / path
+            if not target.resolve().is_relative_to(base):
+                raise ValueError('Apple source archive path escapes its folder.')
+            total += member.file_size
+            if total > 512 * 1024 * 1024:
+                raise ValueError('Apple source archive exceeds the 512 MiB extraction limit.')
+            mode = member.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                links.append((target, archive.read(member).decode('utf-8')))
+            elif member.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as source, target.open('wb') as output:
+                    shutil.copyfileobj(source, output)
+                if mode & 0o777:
+                    target.chmod(mode & 0o777)
+    # Create links last so no archive member can write through a symlink.
+    for target, link in links:
+        if Path(link).is_absolute() or not (target.parent / link).resolve().is_relative_to(base):
+            raise ValueError('Apple source archive contains a link outside its folder.')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(link)
+
+
+def package_ios(game, temporary, root, icon):
+    template = temporary / 'apple-source'
+    print('  Extracting bundled Apple source...')
+    extract_apple_source(root / 'runtimes/lua-natic-apple-source.zip', template)
+    result = temporary / 'ios'
+    result.mkdir()
+
+    def ignore_apple_files(directory, names):
+        ignored = {name for name in names if name.startswith('._') or name in {
+            '.git', '.DS_Store', '__MACOSX', 'xcuserdata', 'DerivedData', 'build', 'downloads',
+        } or name.endswith('.xcuserstate')}
+        relative = Path(directory).relative_to(template).as_posix()
+        # Recreate these links against the copied dependency tree, never the repo.
+        if relative == 'love/platform/xcode/ios':
+            ignored.add('libraries')
+        if relative == 'love/platform/xcode/macosx':
+            ignored.add('Frameworks')
+        return ignored
+
+    print('  Preparing the iOS source workspace...')
+    shutil.copytree(template / 'love', result / 'love', symlinks=True, ignore=ignore_apple_files)
+    # Native dependencies are fetched by setup, not bundled in the source ZIP.
+    for name in ('setup.mjs', 'setup-ios.mjs', 'setup-macos.mjs', 'build.sh'):
+        shutil.copyfile(template / name, result / name)
+    shutil.copytree(template / 'scripts', result / 'scripts', ignore=ignore_apple_files)
+    game.rename(result / 'game')
+    try:
+        subprocess.run([shutil.which('node'), str(template / 'setup.mjs'), str(result)], check=True)
+        project_path = result / 'love/platform/xcode/love.xcodeproj/project.pbxproj'
+        converted = subprocess.run(
+            ['/usr/bin/plutil', '-convert', 'xml1', '-o', '-', str(project_path)],
+            check=True, capture_output=True,
+        )
+        project = plistlib.loads(converted.stdout)
+        objects = project['objects']
+        for target in objects.values():
+            if target.get('isa') != 'PBXNativeTarget' or target.get('name') not in ('love-ios', 'love-macosx'):
+                continue
+            for config in objects[target['buildConfigurationList']]['buildConfigurations']:
+                settings = objects[config]['buildSettings']
+                settings['LOVE_GAME_DIR'] = '$(SRCROOT)/../../../game'
+                settings['PRODUCT_NAME'] = 'Lua-natic'
+                settings['INFOPLIST_KEY_CFBundleDisplayName'] = 'Lua-natic'
+                settings['INFOPLIST_KEY_CFBundleName'] = 'Lua-natic'
+                settings['INFOPLIST_KEY_LSApplicationCategoryType'] = 'public.app-category.games'
+                settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = ICONS[icon][1]
+                settings['CODE_SIGN_STYLE'] = 'Automatic'
+                for key in ('DEVELOPMENT_TEAM', 'PROVISIONING_PROFILE', 'PROVISIONING_PROFILE_SPECIFIER'):
+                    settings.pop(key, None)
+        with project_path.open('wb') as stream:
+            plistlib.dump(project, stream)
+    except subprocess.CalledProcessError as error:
+        raise ValueError('iOS workspace preparation failed. See the setup error above; no workspace was published.') from error
+    (result / 'README.md').write_text(
+        '# Lua-natic for iPhone and iPad\n\n'
+        '1. Open Lua-natic.xcworkspace in Xcode.\n'
+        '2. Choose the Lua-natic iOS scheme and your connected physical device.\n'
+        '3. Under Signing & Capabilities, choose your development team. '
+        'Change the bundle identifier if your team requires a unique one.\n'
+        '4. Press Run to build and install. No simulators.\n\n'
+        'The first build may fail with `Command PhaseScriptExecution failed with a nonzero exit code`. '
+        'Try clicking Build again; the second attempt should work. If it keeps failing, '
+        'check the build log for the underlying error.\n\n'
+        'The game in game/ and the selected app icon are already configured. '
+        'Keep this entire folder together; the workspace uses relative paths.\n\n'
+        'Xcode, Node.js and CMake are required. This setup prepares source and dependencies; '
+        'it does not compile, sign, install, or create an IPA.\n\n'
+        'Other platform builds are kept separately. Back up this folder before confirming replacement of the Xcode export.\n',
+        encoding='utf-8',
+    )
+    return result
+
+
+def package_game(game, temporary, target, root, icon='cryptid-1'):
+    if target == 'folder':
+        return game
+    if target == 'ios':
+        return package_ios(game, temporary, root, icon)
+    archive = temporary / 'game.love'
+    archive_game(game, archive)
+    runtime = root / 'runtimes' / f'love-11.5-{ "macos" if target == "macos" else "win64" }.zip'
+    if not runtime.is_file():
+        raise ValueError(f'Missing bundled runtime: {runtime}')
+    if target == 'windows':
+        result = temporary / 'windows'
+        result.mkdir()
+        with zipfile.ZipFile(runtime) as packed:
+            for member in packed.infolist():
+                parts = Path(member.filename).parts
+                if member.is_dir() or len(parts) != 2 or parts[0] != 'love-11.5-win64':
+                    continue
+                if parts[1] in ('.', '..'):
+                    raise ValueError('Invalid runtime archive path.')
+                if parts[1].casefold() in {'lovec.exe', 'love.ico', 'game.ico'}:
+                    continue
+                with packed.open(member) as source, (result / parts[1]).open('wb') as dest:
+                    shutil.copyfileobj(source, dest)
+        engine = result / 'love.exe'
+        if not engine.is_file():
+            raise ValueError('Windows runtime archive is missing love.exe.')
+        set_windows_icon(engine, game / 'portable_loader/branding/icon.ico')
+        with (result / 'Lua-natic.exe').open('wb') as dest:
+            for source in (engine, archive):
+                with source.open('rb') as stream:
+                    shutil.copyfileobj(stream, dest)
+        engine.unlink()
+        return result
+    if sys.platform != 'darwin':
+        raise ValueError('Create the Mac .app on macOS to preserve framework links and sign the bundle.')
+    unpacked = temporary / 'runtime'
+    run_command(['/usr/bin/ditto', '-x', '-k', str(runtime), str(unpacked)], 'Extracting the macOS runtime')
+    apps = list(unpacked.glob('*.app'))
+    if len(apps) != 1:
+        raise ValueError('Expected one application in the Mac runtime archive.')
+    app = apps[0]
+    resources = app / 'Contents' / 'Resources'
+    # The selected Lua-natic icon replaces LOVE's stock macOS application icon.
+    for old_icon in resources.iterdir():
+        if old_icon.name.casefold() == 'os x appicon.icns':
+            old_icon.unlink()
+    shutil.copyfile(archive, resources / 'game.love')
+    shutil.copyfile(game / 'portable_loader/branding/icon.icns', resources / 'Lua-natic.icns')
+    plist_path = app / 'Contents' / 'Info.plist'
+    with plist_path.open('rb') as stream:
+        settings = plistlib.load(stream)
+    settings.update(CFBundleName='Lua-natic', CFBundleDisplayName='Lua-natic',
+                    CFBundleIdentifier='org.lua-natic.game', NSHighResolutionCapable=True)
+    settings['CFBundleIconFile'] = 'Lua-natic.icns'
+    settings.pop('CFBundleIconName', None)
+    with plist_path.open('wb') as stream:
+        plistlib.dump(settings, stream)
+    run_command(['/usr/bin/codesign', '--force', '--deep', '--sign', '-', str(app)], 'Signing the macOS app')
+    return app
+
+
+_raw_rmtree = shutil.rmtree
+_active_build = None
+
+
+class BuildTransaction:
+    """Retain the previous platform output until its replacement is complete."""
+
+    def __init__(self, dist):
+        self.dist = Path(dist).resolve()
+        self.backups = {}
+        self.previous = None
+
+    def __enter__(self):
+        global _active_build
+        self.previous, _active_build = _active_build, self
+        return self
+
+    def stage(self, path):
+        from uuid import uuid4
+
+        path = Path(path)
+        if path.is_symlink():
+            raise ValueError('Refusing to replace a linked build folder: ' + str(path))
+        path = path.resolve()
+        if path.parent != self.dist or path.name.startswith('.') or path in self.backups:
+            return False
+        backup = self.dist / ('.lua-natic-previous-' + uuid4().hex)
+        path.rename(backup)
+        self.backups[path] = backup
+        return True
+
+    def restore(self):
+        from uuid import uuid4
+
+        failures = []
+        for path, backup in reversed(list(self.backups.items())):
+            partial = None
+            try:
+                if path.exists() or path.is_symlink():
+                    partial = self.dist / ('.lua-natic-incomplete-' + uuid4().hex)
+                    path.rename(partial)
+                backup.rename(path)
+            except OSError as error:
+                failures.append(str(backup) + ': ' + str(error))
+                continue
+            if partial:
+                try:
+                    if partial.is_symlink():
+                        partial.unlink()
+                    else:
+                        _raw_rmtree(partial)
+                except OSError:
+                    print('Incomplete build kept at: ' + str(partial))
+        if failures:
+            raise RuntimeError('Could not restore the previous build automatically. '
+                               'The backup was kept at:\n' + '\n'.join(failures))
+        if self.backups:
+            print('Previous build restored.')
+
+    def __exit__(self, kind, error, trace):
+        global _active_build
+        _active_build = self.previous
+        if kind is not None:
+            self.restore()
+            return False
+        if any(not path.is_dir() for path in self.backups):
+            self.restore()
+            raise RuntimeError('The replacement build was not created. The previous build was restored.')
+        for backup in self.backups.values():
+            try:
+                _raw_rmtree(backup)
+            except OSError:
+                print('Build complete. Previous build kept at: ' + str(backup))
+        return False
+
+
+def remove_build_path(path, *args, **kwargs):
+    if _active_build and Path(path).exists() and _active_build.stage(path):
         return
-    if input(bold("Create this game folder? [y/N]: ")).strip().lower() not in {"y", "yes"}:
-        print(note("Cancelled. No files changed."))
-        raise SystemExit(0)
+    return _raw_rmtree(path, *args, **kwargs)
+
+
+TARGET_LABELS = {'folder': 'Game folder', 'windows': 'Windows', 'macos': 'macOS app', 'ios': 'iOS / Xcode'}
+
+
+def read_preferences(root):
+    try:
+        value = json.loads((root / 'cache/installer-preferences.json').read_text(encoding='utf-8'))
+        if isinstance(value, dict) and value.get('format') == 1 and isinstance(value.get('targets'), dict):
+            return value
+    except (OSError, ValueError):
+        pass
+    return {'format': 1, 'targets': {}}
+
+
+def restore_preferences(args, saved):
+    for name in ('game', 'icon', 'identity', 'no_local_mods', 'local_mod_ids'):
+        if getattr(args, name) is None and name in saved:
+            setattr(args, name, saved[name])
+    if not any((args.mods_dir, args.select_mods, args.download_mods, args.preset)):
+        if saved.get('mods_dir'):
+            args.mods_dir = saved['mods_dir']
+        else:
+            catalog = load_catalog()
+            available = {entry['directory'] for entry in catalog['core'] + catalog['extras']}
+            args.select_mods = [name for name in saved.get('selected', []) if name in available]
+
+
+@contextmanager
+def build_lock(root):
+    path = root / 'cache/installer.lock'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise ValueError('The installer lock must not be a symbolic link.')
+    stream = path.open('a+b')
+    locked = False
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            if path.stat().st_size == 0:
+                stream.write(b'0')
+                stream.flush()
+            stream.seek(0)
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as error:
+                raise ValueError('Another installer is building here. Wait for it to finish or close it first.') from error
+        else:
+            import fcntl
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
+                raise ValueError('Another installer is building here. Wait for it to finish or close it first.') from error
+        locked = True
+        yield
+    finally:
+        if locked and os.name == 'nt':
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        stream.close()
+
+
+class BuildLog:
+    def __init__(self, console, stream, secrets):
+        self.console, self.stream, self.secrets = console, stream, secrets
+
+    def write(self, value):
+        import re
+        for secret in self.secrets:
+            if secret:
+                value = value.replace(secret, '[redacted]')
+        result = self.console.write(value)
+        if '\r' not in value:
+            self.stream.write(re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', value))
+        return result
+
+    def flush(self):
+        self.console.flush()
+        self.stream.flush()
+
+    def isatty(self):
+        return self.console.isatty()
+
+    def fileno(self):
+        return self.console.fileno()
+
+    @property
+    def encoding(self):
+        return self.console.encoding
+
+
+@contextmanager
+def build_log(api, root):
+    path = root / 'cache/installer-last-build.log'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('w', encoding='utf-8') as stream:
+        original_out, original_err = sys.stdout, sys.stderr
+        secrets = [api.github_token(), os.environ.get('GH_TOKEN'), os.environ.get('GITHUB_TOKEN')]
+        sys.stdout = BuildLog(original_out, stream, secrets)
+        sys.stderr = BuildLog(original_err, stream, secrets)
+        try:
+            print('Lua-natic ' + api.installer_version() + ' / ' + time.strftime('%Y-%m-%d %H:%M:%S'))
+            yield path
+        except BaseException as error:
+            print('Stopped: ' + str(error))
+            raise
+        finally:
+            sys.stdout, sys.stderr = original_out, original_err
+
+
+@contextmanager
+def build_step(api, number, label, timings):
+    print(api.heading(f'{number}/5 {label}'), flush=True)
+    start = time.monotonic()
+    yield
+    elapsed = time.monotonic() - start
+    timings[label] = round(elapsed, 2)
+    print(api.good('  [done] ') + api.format_duration(elapsed), flush=True)
+
+
+def run_command(command, label):
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode:
+        detail = (result.stderr or result.stdout or '').strip()
+        raise RuntimeError(label + ' failed (exit ' + str(result.returncode) + ').\n' + detail)
+    if result.stdout.strip():
+        print(result.stdout.strip())
+    return result
+
+
+def choose_target(api, current):
+    targets = list(NAMES)
+    print(api.heading('1. Build type'))
+    for number, target in enumerate(targets, 1):
+        print(f' {number}. {TARGET_LABELS[target]}' + (' [last/default]' if target == current else ''))
+    while True:
+        answer = input(f'Build type [{targets.index(current) + 1}] (Q cancels): ').strip().lower()
+        if answer == 'q':
+            raise KeyboardInterrupt
+        if not answer:
+            return current
+        if answer in targets:
+            return answer
+        if answer.isdecimal() and 1 <= int(answer) <= len(targets):
+            return targets[int(answer) - 1]
+        print('Choose a listed number or platform name.')
+
+
+def choose_game(api, current):
+    print(api.heading('2. Game source'))
+    print('Drag the game into this terminal or paste its path. Q cancels.')
+    while True:
+        try:
+            source = api.prompt_path('Game', current)
+            info = api.validate_game_path(source)
+            return source, info
+        except (ValueError, OSError, zipfile.BadZipFile) as error:
+            print(api.bad(str(error)))
+            current = None
+
+
+def preflight(api, args, root, source, source_info, mods, selected, entries, local_selection):
+    dist, platform = root / 'dist', root / 'dist' / OUTPUT_FOLDERS[args.target]
+    for path in (dist, platform):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise ValueError('Output must be a normal directory: ' + str(path))
+    for input_path in [source, mods] + [Path(item['path']) for item in local_selection]:
+        if input_path is None:
+            continue
+        value = input_path.resolve()
+        base = dist.resolve()
+        if value == base or base in value.parents or value in base.parents:
+            raise ValueError('Keep game and mod inputs outside dist: ' + str(input_path))
+    if not api.re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.identity):
+        raise ValueError('Save identity must use 1-64 letters, digits, underscores, or hyphens.')
+    if args.icon not in ICONS:
+        raise ValueError('Unknown app icon: ' + str(args.icon))
+    required = [root / 'loader/main.lua', root / 'VERSION', root / 'assets/branding']
+    required += [root / 'loader/portable_loader' / (name + '.lua') for name in api.MODULES]
+    if args.target == 'macos':
+        if sys.platform != 'darwin':
+            raise ValueError('macOS app packaging requires a Mac. Choose Windows or a game folder on this host.')
+        required += [root / 'runtimes/love-11.5-macos.zip', Path('/usr/bin/codesign'), Path('/usr/bin/ditto')]
+    elif args.target == 'windows':
+        required.append(root / 'runtimes/love-11.5-win64.zip')
+    elif args.target == 'ios':
+        require_ios_tools(root)
+    missing = [str(path.relative_to(root)) if root in path.parents else str(path) for path in required if not path.exists()]
+    if missing:
+        raise ValueError('Installer files are missing: ' + ', '.join(missing))
+    if mods:
+        api.require_local_steamodded(mods)
+    estimate = max(512 * 1024**2, source_info['bytes'] * 3 + (len(selected) + len(local_selection)) * 64 * 1024**2)
+    if args.target == 'ios':
+        estimate = max(estimate, 4 * 1024**3)
+    free = shutil.disk_usage(root).free
+    if free < estimate:
+        raise ValueError('Estimated working space is ' + api.format_bytes(estimate) + ', but only '
+                         + api.format_bytes(free) + ' is free. Free some space before building.')
+    check_output(platform / NAMES[args.target], source, mods, root, args.target, replace_existing=True)
+    return {'estimated_working_bytes': estimate, 'available_bytes': free}
+
+
+def repeat_command(args, root, source, selected, local_selection):
+    command = [sys.executable, str(root / 'installer.py'), '--game', str(source.resolve()),
+               '--target', args.target, '--icon', args.icon, '--identity', args.identity]
+    if args.mods_dir:
+        command += ['--mods-dir', str(path_value(args.mods_dir).resolve())]
+    else:
+        command += ['--select-mods'] + sorted(selected)
+    if args.no_local_mods or args.mods_dir:
+        command += ['--no-local-mods']
+    else:
+        command += ['--local-mod-ids'] + [item['id'] for item in local_selection]
+    command += ['--yes', '--replace']
+    return subprocess.list2cmdline(command) if os.name == 'nt' else shlex.join(command)
+
+
+def print_review(api, args, root, source, source_info, mods, selected, entries, local_selection, checks):
+    output = root / 'dist' / OUTPUT_FOLDERS[args.target] / NAMES[args.target]
+    print(api.heading('Review build'))
+    rows = [('Version', api.installer_version()), ('Platform', TARGET_LABELS[args.target]),
+            ('Game', str(source)), ('Output', str(output)), ('Icon', ICONS[args.icon][0]),
+            ('Saves', args.identity + ' / ' + args.identity + '-cryptid')]
+    for label, value in rows:
+        print(f' {label:9} {value}')
+    print(' Game data ' + str(source_info['files']) + ' files / ' + api.format_bytes(source_info['bytes']))
+    print(' Mods      ' + (str(mods) if mods else ', '.join(item.get('label', item['directory']) for item in entries if item['directory'] in selected)))
+    print(' Local     ' + (', '.join(item['name'] for item in local_selection) or 'none'))
+    if checks:
+        print(' Space     ' + api.format_bytes(checks['estimated_working_bytes']) + ' estimated / '
+              + api.format_bytes(checks['available_bytes']) + ' free')
+    print(api.note('Original game and save files are not modified. Other platform builds are kept.'))
+    if output.parent.exists() and any(output.parent.iterdir()):
+        print(api.warn('Replacing: all contents of ' + str(output.parent)))
+        print(api.note('The previous build stays available until the replacement is ready.'))
+    for entry in entries:
+        if entry['directory'] in selected and not mods:
+            if entry.get('private'):
+                print(api.note(entry.get('label', entry['directory']) + ': private repository; GitHub sign-in required.'))
+            if entry.get('compatibility_warning'):
+                print(api.warn(entry['compatibility_warning']))
+
+
+def local_choices(api, args, root, selected, interactive):
+    if args.mods_dir or args.no_local_mods:
+        return []
+    if args.local_mod_ids is not None:
+        items, notices = api.local_mod_scan(root / 'mods', api, reserved=selected)
+        for notice in notices:
+            print(api.warn(notice))
+        requested = {name.casefold() for name in args.local_mod_ids}
+        found = {item['id'].casefold() for item in items}
+        if requested - found:
+            raise ValueError('Selected local mods are missing or conflict with the catalog: '
+                             + ', '.join(sorted(requested - found)) + '. Remove --local-mod-ids or rescan the mods folder.')
+        return [item for item in items if item['id'].casefold() in requested]
+    return api.local_mod_choose(root / 'mods', api, reserved=selected,
+                                interactive=interactive and not args.yes, create=not args.dry_run)
+
+
+def perform_build(api, args, root, source, source_info, mods, selected, entries, local_selection, preferences, replace_allowed):
+    dist = root / 'dist'
+    platform = dist / OUTPUT_FOLDERS[args.target]
+    output = platform / NAMES[args.target]
+    started, timings = time.monotonic(), {}
+    with build_lock(root), build_log(api, root) as log_path:
+        print('Source: ' + str(source))
+        print('Output: ' + str(output))
+        with build_step(api, 1, 'Preflight', timings):
+            preflight(api, args, root, source, source_info, mods, selected, entries, local_selection)
+            if not mods:
+                private = [entry['directory'] for entry in entries if entry['directory'] in selected and entry.get('private')]
+                if private and not api.github_token():
+                    raise ValueError('GitHub sign-in is required for ' + ', '.join(private)
+                                     + '. Run gh auth login or deselect those mods.')
+            print('  Inputs, output paths, required tools, and estimated disk space checked.')
+        dist.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='.lua-natic-build-', dir=dist) as temporary_path:
+            temporary = Path(temporary_path)
+            game = temporary / 'game'
+            game.mkdir()
+            mod_output = game / 'mods'
+            mod_output.mkdir()
+            with build_step(api, 2, 'Prepare mods', timings):
+                if mods:
+                    api.copy_tree(mods, mod_output)
+                    records = []
+                else:
+                    records = api.install_downloads([entry['directory'] for entry in entries if entry['directory'] in selected], mod_output)
+                local_records = api.local_mod_install(local_selection, mod_output, api)
+            with build_step(api, 3, 'Copy game', timings):
+                api.copy_game(source, game)
+                for name in ('main.lua', 'game.lua', 'conf.lua', *api.GAME_DIRS):
+                    if not (game / name).exists():
+                        raise ValueError('Game input is missing ' + name + '.')
+            command = repeat_command(args, root, source, selected, local_selection)
+            report = {'format': 2, 'loader_version': api.installer_version(), 'save_identity': args.identity,
+                      'target': args.target, 'output': str(output), 'icon': args.icon, 'downloads': records,
+                      'local_mods': local_records, 'source': source_info, 'contains_user_game_files': True}
+            with build_step(api, 4, 'Configure and package', timings):
+                report['compatibility_changes'] = api.configure(game, args.identity, args.target)
+                install_artwork(root, game, args.icon)
+                api.atomic_json(game / 'lua-natic-install.json', report)
+                result = package_game(game, temporary, args.target, root, args.icon)
+                candidate = temporary / 'publish'
+                candidate.mkdir()
+                result.rename(candidate / NAMES[args.target])
+                report['timings_seconds'] = timings.copy()
+                report['transfer'] = api.TRANSFER_STATS.copy()
+                api.atomic_json(candidate / 'build-report.json', report)
+                (candidate / 'rebuild.txt').write_text(command + '\n', encoding='utf-8')
+            with build_step(api, 5, 'Publish build', timings):
+                # Do not remove the live platform output until every earlier stage succeeds.
+                if platform.is_symlink() or (platform.exists() and not platform.is_dir()):
+                    raise ValueError('The output changed during the build; refusing to replace it.')
+                if platform.exists() and any(platform.iterdir()) and not replace_allowed:
+                    raise ValueError('Files appeared in the output folder during the build. Run again and confirm replacement.')
+                with BuildTransaction(dist):
+                    if platform.exists():
+                        remove_build_path(platform)
+                    candidate.rename(platform)
+        report['timings_seconds'] = timings
+        report['elapsed_seconds'] = round(time.monotonic() - started, 2)
+        report['transfer'] = api.TRANSFER_STATS.copy()
+        try:
+            api.atomic_json(platform / 'build-report.json', report)
+            preferences['last_target'] = args.target
+            preferences['targets'][args.target] = {
+                'game': str(source.resolve()), 'icon': args.icon, 'identity': args.identity,
+                'selected': [entry['directory'] for entry in entries if entry['directory'] in selected],
+                'mods_dir': str(mods.resolve()) if mods else None, 'no_local_mods': bool(args.no_local_mods),
+                'local_mod_ids': [item['id'] for item in local_selection]}
+            api.atomic_json(root / 'cache/installer-preferences.json', preferences)
+        except OSError as error:
+            print(api.warn('Build succeeded, but its report/preferences could not be saved: ' + str(error)))
+        print(api.banner('BUILD COMPLETE', api.format_duration(time.monotonic() - started)))
+        print('Created: ' + str(output))
+        if args.target == 'windows':
+            print('Launch:  ' + str(output / 'Lua-natic.exe'))
+        elif args.target == 'ios':
+            print('Open:    ' + str(output / 'Lua-natic.xcworkspace'))
+            print('Select your signing team and device in Xcode. No Xcode build was run.')
+        print('Cache:   ' + str(api.TRANSFER_STATS['cache_hits']) + ' reused / '
+              + api.format_bytes(api.TRANSFER_STATS['bytes']) + ' received')
+        print('Report:  ' + str(platform / 'build-report.json'))
+        print('Log:     ' + str(log_path))
+        print('Repeat:  ' + str(platform / 'rebuild.txt'))
+    if args.open:
+        try:
+            api.open_folder(platform)
+        except OSError as error:
+            print('Could not open the output folder: ' + str(error))
+    return output
+
+
+def desktop_main(api):
+    import traceback
+    import errno
+
+    root = Path(api.__file__).resolve().parent
+    try:
+        return _main(api)
+    except (KeyboardInterrupt, EOFError):
+        print('\n' + api.warn('Cancelled. Your original game and saves were not modified.'))
+        raise SystemExit(130)
+    except Exception as error:
+        report, message = traceback.format_exc(), str(error)
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            message = 'Not enough disk space. Free space on the installer drive and retry; completed mod downloads are cached.'
+        for token in (os.environ.get('GH_TOKEN'), os.environ.get('GITHUB_TOKEN'), api.github_token()):
+            if token:
+                report, message = report.replace(token, '[redacted]'), message.replace(token, '[redacted]')
+        print('\n' + api.bad('Build failed: ') + message)
+        path = root / 'cache/installer-last-error.txt'
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(report, encoding='utf-8')
+        except OSError:
+            print('Could not write the installer error log.')
+        else:
+            print('Error details: ' + str(path))
+        print('Your original game and save files have not been modified.')
+        raise SystemExit(1)
+
+
+def _main(api):
+    parser = argparse.ArgumentParser(description='Build Lua-natic for desktop, iOS, or a game folder.',
+                                     formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    parser.add_argument('--version', action='version', version=api.installer_version())
+    parser.add_argument('--target', choices=NAMES, help='Build platform. Non-interactive default: folder.')
+    parser.add_argument('--icon', choices=ICONS, help='App icon. Default: cryptid-1, or last saved choice.')
+    parser.add_argument('--game', help='Game folder, .app, .love, ZIP, or fused .exe.')
+    location = parser.add_mutually_exclusive_group()
+    location.add_argument('--output', help='Legacy option; output remains under dist beside the installer.')
+    location.add_argument('--destination', help='Legacy option; output remains under dist beside the installer.')
+    parser.add_argument('--interactive', action='store_true', help='Show the setup and review menus.')
+    parser.add_argument('--plain', action='store_true', help='Use numbered menus instead of cursor controls.')
+    parser.add_argument('--dry-run', '--check', dest='dry_run', action='store_true', help='Check inputs and show the plan without downloads or output writes.')
+    parser.add_argument('--list-mods', action='store_true')
+    parser.add_argument('--scan-mods', action='store_true', help='Scan local mods and exit.')
+    parser.add_argument('--no-local-mods', action='store_true', default=None, help='Exclude the local mods drop folder.')
+    parser.add_argument('--local-mod-ids', nargs='*', help='Include only these IDs from the local drop folder.')
+    parser.add_argument('--identity', help='Base save identity. Default: luanatic. Changing it selects different saves.')
+    parser.add_argument('--last', action='store_true', help='Reuse the last successful build settings, optionally for --target.')
+    parser.add_argument('--yes', action='store_true', help='Skip the final build prompt; replacement still requires --replace.')
+    parser.add_argument('--replace', action='store_true', help='Allow replacing only the selected platform folder.')
+    parser.add_argument('--open', action='store_true', help='Open the output folder when finished; does not launch the game.')
+    parser.add_argument('--force-download', action='store_true', help='Redownload mod payloads rather than using cache hits.')
+    parser.add_argument('--download-timeout', type=int, default=60, help='Network request timeout in seconds (5-300).')
+    parser.add_argument('--retries', type=int, default=3, help='Maximum download attempts (1-5).')
+    choices = parser.add_mutually_exclusive_group()
+    choices.add_argument('--mods-dir', help='Use an existing mods directory instead of catalog downloads.')
+    choices.add_argument('--download-mods', choices=['core', 'all'], help='Legacy preset selection.')
+    choices.add_argument('--preset', choices=['minimal', 'standard', 'core', 'all'], help='Catalog mod preset.')
+    choices.add_argument('--select-mods', nargs='+', help='Catalog mod IDs; dependencies are included automatically.')
+    args = parser.parse_args()
+    if not 5 <= args.download_timeout <= 300 or not 1 <= args.retries <= 5:
+        parser.error('--download-timeout must be 5-300 and --retries must be 1-5.')
+    api.DOWNLOAD_SETTINGS.update(timeout=args.download_timeout, retries=args.retries, force=args.force_download)
+    api.TRANSFER_STATS.update(cache_hits=0, downloads=0, bytes=0)
+    root = Path(api.__file__).resolve().parent
+    catalog = api.load_catalog()
+    entries = catalog['core'] + catalog['extras']
+    if args.list_mods:
+        print(api.heading('Available mods'))
+        for entry in entries:
+            suffix = ' [required]' if entry['directory'] == 'Steamodded' else ' [private]' if entry.get('private') else ''
+            print(entry['directory'] + ': ' + entry.get('label', entry['directory']) + suffix)
+            if entry.get('unavailable_reason'):
+                print('  ' + entry['unavailable_reason'])
+        return
+    if args.scan_mods:
+        api.local_mod_choose(root / 'mods', api, create=not args.dry_run)
+        return
+    preferences = read_preferences(root)
+    interactive = args.interactive or len(sys.argv) == 1 or (args.plain and not args.game and not args.last)
+    if interactive and not sys.stdin.isatty():
+        parser.error('Use --game or --last when running without an interactive terminal.')
+    explicit_target = args.target is not None
+    if args.last:
+        args.target = args.target or preferences.get('last_target')
+        saved = preferences['targets'].get(args.target)
+        if not isinstance(saved, dict):
+            parser.error('No successful build settings saved for this platform. Run the installer once with --game or interactively.')
+        restore_preferences(args, saved)
+    default_target = 'macos' if sys.platform == 'darwin' else 'windows' if os.name == 'nt' else 'folder'
+    args.target = args.target or (preferences.get('last_target', default_target) if interactive else 'folder')
+    if args.target not in NAMES:
+        args.target = default_target if interactive else 'folder'
+    if interactive:
+        print(api.banner('LUA-NATIC ' + api.installer_version(), 'Choose, review, build'))
+        if not explicit_target and not args.last:
+            args.target = choose_target(api, args.target)
+        saved = preferences['targets'].get(args.target)
+        if isinstance(saved, dict) and not args.game and not args.last:
+            answer = input('Reuse the last successful ' + TARGET_LABELS[args.target] + ' setup? [Y/n]: ').strip().lower()
+            if answer == 'q':
+                raise KeyboardInterrupt
+            if answer in {'', 'y', 'yes'}:
+                restore_preferences(args, saved)
+        source, source_info = choose_game(api, args.game)
+    else:
+        if not args.game:
+            parser.error('Supply --game, use --last, or run without arguments for the setup menu.')
+        source = path_value(args.game)
+        source_info = api.validate_game_path(source)
+    args.icon = args.icon or 'cryptid-1'
+    args.identity = args.identity or 'luanatic'
+    args.no_local_mods = bool(args.no_local_mods)
+    for name in args.select_mods or []:
+        unavailable = next((entry for entry in entries if entry['directory'] == name and entry.get('unavailable_reason')), None)
+        if unavailable:
+            raise ValueError(unavailable['unavailable_reason'])
+    selected = api.resolve_mods(args.select_mods, entries) if args.select_mods else api.preset_mods(
+        args.preset or args.download_mods or ('core' if interactive else 'minimal'), catalog)
+    mods = path_value(args.mods_dir) if args.mods_dir else None
+    if interactive and not args.yes and not mods:
+        selected = set(api.choose_mods(selected, entries, plain=args.plain))
+    if mods:
+        print(api.warn(api.LOCAL_MOD_WARNING))
+    local_selection = local_choices(api, args, root, selected, interactive)
+    if interactive and not args.yes and not any(value == '--icon' or value.startswith('--icon=') for value in sys.argv):
+        args.icon = choose_icon(args.icon)
+    while True:
+        issue, checks = None, None
+        try:
+            checks = preflight(api, args, root, source, source_info, mods, selected, entries, local_selection)
+        except (ValueError, OSError) as error:
+            issue = error
+        print_review(api, args, root, source, source_info, mods, selected, entries, local_selection, checks)
+        if issue:
+            print(api.bad('Needs attention: ' + str(issue)))
+        if args.dry_run:
+            if issue:
+                raise issue
+            print(api.good('Preview complete. No output, downloads, or preferences written.'))
+            print(api.note('Network access, signing, and Xcode builds were not tested.'))
+            return
+        if not interactive or args.yes:
+            if issue:
+                raise issue
+            break
+        print(api.note('B: build | G: game | T: platform | M: mods | L: local mods | I: icon | S: saves | Q: cancel'))
+        answer = input('Review choice [B]: ').strip().lower() or 'b'
+        if answer == 'q':
+            raise KeyboardInterrupt
+        if answer == 'b':
+            if not issue:
+                break
+            continue
+        if answer == 'g':
+            source, source_info = choose_game(api, source)
+        elif answer == 't':
+            args.target = choose_target(api, args.target)
+        elif answer == 'm':
+            if mods:
+                print('Using --mods-dir. Restart without that flag to choose catalog mods.')
+            else:
+                selected = set(api.choose_mods(selected, entries, plain=args.plain))
+                detected, notices = api.local_mod_scan(root / 'mods', api, reserved=selected)
+                valid = {item['id'] for item in detected}
+                local_selection = [item for item in local_selection if item['id'] in valid]
+                for notice in notices:
+                    print(api.warn(notice))
+        elif answer == 'l':
+            if mods:
+                print('Using --mods-dir only. The drop folder is not added to this build.')
+            else:
+                args.no_local_mods, args.local_mod_ids = False, None
+                local_selection = local_choices(api, args, root, selected, True)
+        elif answer == 'i':
+            args.icon = choose_icon(args.icon)
+        elif answer == 's':
+            print(api.warn('Changing the identity opens different save profiles. Existing saves are not moved.'))
+            args.identity = input('Save identity [' + args.identity + ']: ').strip() or args.identity
+    platform = root / 'dist' / OUTPUT_FOLDERS[args.target]
+    occupied = platform.exists() and any(platform.iterdir())
+    replace_allowed = bool(args.replace)
+    if occupied and not replace_allowed:
+        if not interactive or not sys.stdin.isatty():
+            raise ValueError('This platform already has a build. Use --yes --replace to replace it, or run interactively.')
+        answer = input('Replace all contents of ' + str(platform) + ' once the new build is ready? [y/N]: ').strip().lower()
+        if answer not in {'y', 'yes'}:
+            print('Cancelled. Existing build kept.')
+            return
+        replace_allowed = True
+    if occupied and not interactive and not args.yes:
+        raise ValueError('Unattended replacement requires both --yes and --replace.')
+    if args.output or args.destination:
+        print(api.note('Output is fixed to dist/' + OUTPUT_FOLDERS[args.target] + ' beside the installer. Legacy destination flags are ignored.'))
+    return perform_build(api, args, root, source, source_info, mods, selected, entries,
+                         local_selection, preferences, replace_allowed)
 
 
 def main():
-    from desktop import main as desktop_main
     return desktop_main(sys.modules[__name__])
 
 

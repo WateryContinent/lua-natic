@@ -62,7 +62,6 @@ __pycache__/
 base_main.lua
 
 # Redistributable runtimes and game-free Apple source archive only.
-!/desktop.py
 !/branding.py
 !/loader/portable_loader/branding.lua
 !/loader/portable_loader/settings.lua
@@ -86,3 +85,20 @@ base_main.lua
 **/.DS_Store
 **/__MACOSX/
 **/*.log
+
+# In-game mod manager source; its library stays in the user save area.
+!/loader/portable_loader/mod_storage.lua
+!/loader/portable_loader/mod_archive.lua
+!/loader/portable_loader/mod_network.lua
+!/loader/portable_loader/mod_worker.lua
+!/loader/portable_loader/mod_manager.lua
+!/docs/MOD_MANAGER.md
+
+# Installer usage guide
+!/docs/INSTALLER.md
+
+!/loader/portable_loader/mod_manager_ui.lua
+
+!/loader/portable_loader/mod_json.lua
+
+!/loader/portable_loader/main_menu.lua
