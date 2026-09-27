@@ -41,8 +41,10 @@ function M.install()
     local function kinds(card)
         if not card or card.REMOVED or not card.ability or not card.area then return {} end
         if M.is_shop_card(card) then
-            if card.area == G.shop_vouchers then return {'redeem'} end
-            if card.area == G.shop_booster then return {'open'} end
+            -- Cryptid's Equilibrium deck mixes card types across shop areas.
+            -- The area says where it is sold, not what buying it must do.
+            if card.ability.set == 'Voucher' then return {'redeem'} end
+            if card.ability.set == 'Booster' then return {'open'} end
             return card.ability.consumeable and {'buy', 'buy_and_use'} or {'buy'}
         elseif card.area == G.jokers then
             return {'sell'}

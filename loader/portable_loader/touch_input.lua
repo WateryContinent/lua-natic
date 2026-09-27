@@ -19,12 +19,13 @@ function M.install()
         end
     end
 
-    function M.cancel()
+    function M.cancel(keep_inspection)
         local controller = G.CONTROLLER
         owner, origin, gesture = nil, nil, nil
         pending, contacts = {}, {}
         targets.cancel()
-        inspect.dismiss()
+        inspect.cancel_touch()
+        if not keep_inspection then inspect.dismiss() end
         if not controller then return end
         controller.lua_natic_cancel_touch = true
         controller.lua_natic_touch_gesture = nil
@@ -44,6 +45,7 @@ function M.install()
     end
 
     local function observe(kind, id, x, y)
+        if inspect.observe_touch(kind, id, x, y) then return true end
         if kind == 'touchpressed' then
             if contacts[id] then return end
             local occupied = next(contacts) ~= nil
@@ -72,18 +74,23 @@ function M.install()
     local poll = love.event.poll
     love.event.poll = function(...)
         local iterator, state, control = poll(...)
-        return function(...)
-            local name, a, b, c, d, e, f = iterator(...)
-            if name == 'touchpressed' or name == 'touchmoved' or name == 'touchreleased' then
-                observe(name, a, b, c)
+        return function(s, cursor)
+            while true do
+                local name, a, b, c, d, e, f = iterator(s, cursor)
+                if not name then return end
+                cursor = name
+                local consumed = false
+                if name == 'touchpressed' or name == 'touchmoved' or name == 'touchreleased' then
+                    consumed = observe(name, a, b, c)
+                end
+                if not consumed then return name, a, b, c, d, e, f end
             end
-            return name, a, b, c, d, e, f
         end, state, control
     end
     for _, name in ipairs({'touchpressed', 'touchmoved', 'touchreleased'}) do
         local event_name, previous = name, love[name]
         love[name] = function(id, x, y, ...)
-            observe(event_name, id, x, y)
+            if observe(event_name, id, x, y) then return end
             if previous then return previous(id, x, y, ...) end
         end
     end
@@ -149,7 +156,7 @@ function M.install()
 
     local update = Controller.update
     Controller.update = function(self, dt, ...)
-        if gesture and (blocked(self) or changed()) then M.cancel() end
+        if gesture and (blocked(self) or changed()) then M.cancel(true) end
         local starting = false
         if not gesture and pending[1] then
             local sample = table.remove(pending, 1)
@@ -201,7 +208,7 @@ function M.install()
                 gesture = nil
                 self.lua_natic_touch_gesture = nil
             elseif changed() then
-                M.cancel()
+                M.cancel(true)
             end
         end
         return result

@@ -197,8 +197,7 @@ local function install_mobile_controls()
     require('portable_loader.mobile_buttons').install()
 
     local function shop_card(card)
-        return G.shop_jokers and card.area==G.shop_jokers
-            and G.STATE==G.STATES.SHOP and not G.SETTINGS.paused
+        return drag_targets.is_shop_card(card) and not G.SETTINGS.paused
     end
 
     local function draggable_shop_card(card)
@@ -225,7 +224,7 @@ local function install_mobile_controls()
     Card.update=function(self,...)
         local result=update_card(self,...)
         if draggable_shop_card(self) then self.states.drag.can=true end
-        if self.area~=G.shop_jokers then self._lunatic_buy_pending=nil end
+        if not drag_targets.is_shop_card(self) then self._lunatic_buy_pending=nil end
         return result
     end
 

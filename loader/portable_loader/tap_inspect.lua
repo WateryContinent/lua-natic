@@ -4,7 +4,7 @@ local M = {}
 function M.install()
     if M.installed then return M end
     M.installed = true
-    local pinned
+    local pinned, inspection_touch
     local stop_hover, hover = Card.stop_hover, Card.hover
 
     local function eligible(card, hand)
@@ -17,11 +17,8 @@ function M.install()
     local function valid()
         return pinned and eligible(pinned.card, pinned.hand) and G.CONTROLLER.HID.touch
             and pinned.area == pinned.card.area and pinned.game == G.GAME
-            and pinned.stage == G.STAGE and pinned.state == G.STATE
+            and pinned.stage == G.STAGE
             and pinned.overlay == G.OVERLAY_MENU and pinned.paused == G.SETTINGS.paused
-            and not G.CONTROLLER.lua_natic_cancel_touch
-            and not G.CONTROLLER.locked and not G.CONTROLLER.lock_input
-            and not (G.GAME and G.GAME.STOP_USE and G.GAME.STOP_USE > 0)
     end
     function M.dismiss()
         local previous = pinned
@@ -62,6 +59,64 @@ function M.install()
     function M.tap(card)
         if not M.can_inspect(card) then return false end
         if pinned and pinned.card == card and valid() then M.dismiss() else M.show(card) end
+        return true
+    end
+
+    function M.cancel_touch()
+        inspection_touch = nil
+    end
+
+    local function actions_blocked()
+        local controller = G.CONTROLLER
+        if controller.locked or controller.lock_input or G.screenwipe
+            or (G.GAME and (G.GAME.STOP_USE or 0) > 0) then return true end
+        for _, locked in pairs(controller.locks or {}) do if locked then return true end end
+        return false
+    end
+
+    local function inspect_at(x, y)
+        local scale = G.TILESCALE * G.TILESIZE
+        local point = {x = x / scale, y = y / scale}
+        for _, name in ipairs({'pack_cards', 'shop_booster', 'shop_vouchers', 'shop_jokers', 'consumeables', 'jokers'}) do
+            local area = G[name]
+            if area and not area.REMOVED and (not area.states or area.states.visible ~= false) then
+                for index = #(area.cards or {}), 1, -1 do
+                    local card = area.cards[index]
+                    if eligible(card) and card:collides_with_point(point) then return card end
+                end
+            end
+        end
+    end
+
+    local function touch_valid(touch)
+        return touch and eligible(touch.card) and touch.card.area == touch.area
+            and touch.game == G.GAME and touch.stage == G.STAGE
+            and touch.overlay == G.OVERLAY_MENU and touch.paused == G.SETTINGS.paused
+    end
+
+    -- Inspect while the transaction controller is locked without calling
+    -- Card.click, highlighting cards, dragging, or clearing any game locks.
+    function M.observe_touch(kind, id, x, y)
+        local touch = inspection_touch
+        if touch and touch.id == id then
+            if kind == 'touchpressed' then return true end
+            local dx, dy = x - touch.x, y - touch.y
+            touch.moved = touch.moved or dx * dx + dy * dy > touch.threshold * touch.threshold
+            if kind == 'touchreleased' then
+                inspection_touch = nil
+                if not touch.moved and not touch.held and touch_valid(touch) then M.tap(touch.card) end
+            end
+            return true
+        end
+        if kind ~= 'touchpressed' or touch or G.SETTINGS.paused or G.OVERLAY_MENU
+            or G.STAGE ~= G.STAGES.RUN or not actions_blocked() then return false end
+        local card = inspect_at(x, y)
+        if not card then M.dismiss(); return false end
+        if not G.CONTROLLER.HID.touch then G.CONTROLLER:set_HID_flags('touch') end
+        inspection_touch = {id = id, card = card, area = card.area, game = G.GAME,
+            stage = G.STAGE, overlay = G.OVERLAY_MENU, paused = G.SETTINGS.paused,
+            x = x, y = y, started = love.timer.getTime(),
+            threshold = math.max(8, (G.MIN_CLICK_DIST or 0.1) * G.TILESCALE * G.TILESIZE)}
         return true
     end
 
@@ -137,6 +192,17 @@ function M.install()
     Game.update = function(self, ...)
         local result = update(self, ...)
         if pinned and not valid() then M.dismiss() end
+        local touch = inspection_touch
+        if touch then
+            local down = false
+            for _, id in ipairs(love.touch.getTouches()) do if id == touch.id then down = true; break end end
+            if not down or not touch_valid(touch) then
+                inspection_touch = nil
+            elseif not touch.moved and not touch.held and love.timer.getTime() - touch.started >= 0.2 then
+                touch.held = true
+                M.show(touch.card)
+            end
+        end
         return result
     end
     local remove = Card.remove
